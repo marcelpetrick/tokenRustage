@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use crate::archive::{Archive, events, meta, put_account, put_event, put_quota, set_meta};
+use crate::archive::{
+    Archive, events, merge_spellings, meta, put_account, put_event, put_quota, set_meta,
+};
 use crate::discovery::{Account, Paths, display_path};
 use crate::records::{self, Context, Event, Quota, Tool, Usage, date_time};
 
@@ -103,13 +105,7 @@ fn prior(conn: &Connection, path: &str) -> rusqlite::Result<Option<FileState>> {
 }
 
 fn read_log(conn: &Connection, path: &Path, account: &Account, report: &mut Scan) -> Result<()> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            report.problems.push(format!("{}: {error}", path.display()));
-            return Ok(());
-        }
-    };
+    let file = File::open(path)?;
     let (inode, size, mtime_ns) = signature(&file.metadata()?);
     report.files_seen += 1;
     let name = path.to_string_lossy();
@@ -141,7 +137,7 @@ fn read_log(conn: &Connection, path: &Path, account: &Account, report: &mut Scan
         cursor.context.thread = stem[split..].to_owned();
     }
     handle.seek(SeekFrom::Start(start))?;
-    let mut input = BufReader::new(handle);
+    let mut input = BufReader::new(handle.take(size - start));
     let mut offset = start;
     let mut line = Vec::new();
     let mut quotas = Vec::new();
@@ -171,7 +167,7 @@ fn read_log(conn: &Connection, path: &Path, account: &Account, report: &mut Scan
         }
         line.clear();
     }
-    cursor.checkpoint = checkpoint(&mut input.into_inner(), offset)?;
+    cursor.checkpoint = checkpoint(&mut input.into_inner().into_inner(), offset)?;
     for quota in latest.into_values() {
         report.quota_updates += put_quota(conn, quota)?;
     }
@@ -463,17 +459,41 @@ pub fn scan(archive: &mut Archive, accounts: &[Account], paths: &Paths, now: f64
             }
         }
     }
-    for batch in jobs.chunks(64) {
+    {
         let tx = archive.write()?;
+        merge_spellings(&tx, accounts)?;
+        for account in accounts {
+            put_account(&tx, account, now)?;
+        }
+        tx.commit()?;
+    }
+    for batch in jobs.chunks(64) {
+        let mut tx = archive.write()?;
         for (account, path) in batch {
-            read_log(&tx, path, account, &mut report)?;
+            let savepoint = tx.savepoint()?;
+            let mut file = Scan::default();
+            match read_log(&savepoint, path, account, &mut file) {
+                Ok(()) => {
+                    savepoint.commit()?;
+                    report.files_seen += file.files_seen;
+                    report.files_read += file.files_read;
+                    report.bytes_read += file.bytes_read;
+                    report.events_changed += file.events_changed;
+                    report.quota_updates += file.quota_updates;
+                    report.errors += file.errors;
+                }
+                Err(error) if error.downcast_ref::<io::Error>().is_some() => {
+                    savepoint.finish()?;
+                    report.problems.push(format!("{}: {error}", path.display()));
+                }
+                Err(error) => return Err(error),
+            }
         }
         tx.commit()?;
     }
     let tx = archive.write()?;
     let claude_homes = accounts.iter().filter(|a| a.tool == Tool::Claude).count();
     for account in accounts {
-        put_account(&tx, account, now)?;
         match account.tool {
             Tool::Opencode => read_opencode(&tx, account, &mut report)?,
             Tool::Claude => {

@@ -50,7 +50,6 @@ impl Archive {
                 }
                 let connection = Connection::open(path)?;
                 connection.busy_timeout(Duration::from_secs(30))?;
-                connection.pragma_update(None, "journal_mode", "WAL")?;
                 Ok(connection)
             } else {
                 Ok(Connection::open_in_memory()?)
@@ -62,6 +61,14 @@ impl Archive {
             })
         })?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let foreign: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type IN ('table','view')
+             AND name NOT IN ('meta','files','events','quotas','accounts','copies') AND name NOT LIKE 'sqlite_%')",
+            [], |r| r.get(0),
+        )?;
+        if foreign {
+            bail!("archive path refers to a different SQLite database");
+        }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
@@ -80,6 +87,9 @@ impl Archive {
             concat!(env!("CARGO_PKG_VERSION"), " (tokenRustage)"),
         )?;
         tx.commit()?;
+        if path.is_some() {
+            connection.pragma_update(None, "journal_mode", "WAL")?;
+        }
         Ok(Self { connection })
     }
 
@@ -164,6 +174,84 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::R
         "INSERT INTO meta VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         [key, value],
     )?;
+    Ok(())
+}
+
+pub(crate) fn merge_spellings(conn: &Connection, current: &[Account]) -> Result<()> {
+    use std::collections::BTreeMap;
+    let known: BTreeMap<_, _> = current
+        .iter()
+        .filter_map(|account| {
+            account
+                .home
+                .canonicalize()
+                .ok()
+                .map(|path| ((account.tool.name(), path), account.id.as_str()))
+        })
+        .collect();
+    let mut statement = conn.prepare_cached("SELECT id,tool,home FROM accounts")?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            PathBuf::from(row.get::<_, String>(2)?),
+        ))
+    })?;
+    let mut changes = Vec::new();
+    for row in rows {
+        let (old, tool, home) = row?;
+        if let Ok(path) = home.canonicalize()
+            && let Some(&next) = known.get(&(tool.as_str(), path))
+            && old != next
+        {
+            changes.push((old, next));
+        }
+    }
+    for (old, next) in changes {
+        for prefix in ["opencode:", "claude-daily:"] {
+            let from = format!("{prefix}{old}:");
+            let to = format!("{prefix}{next}:");
+            conn.execute(
+                "DELETE FROM events WHERE substr(key,1,length(?1))=?1 AND EXISTS(
+                 SELECT 1 FROM events AS moved WHERE moved.key=?2 || substr(events.key,length(?1)+1)
+                 AND (moved.input+moved.cache_read+moved.cache_write+moved.output+moved.unsplit,moved.cache_write_1h)
+                     > (events.input+events.cache_read+events.cache_write+events.output+events.unsplit,events.cache_write_1h))",
+                [&to,&from],
+            )?;
+            conn.execute("UPDATE OR IGNORE events SET key=?1 || substr(key,length(?2)+1) WHERE substr(key,1,length(?2))=?2", [&to,&from])?;
+            conn.execute(
+                "DELETE FROM events WHERE substr(key,1,length(?1))=?1",
+                [&from],
+            )?;
+        }
+        conn.execute(
+            "UPDATE events SET account=?1 WHERE account=?2",
+            params![next, old],
+        )?;
+        conn.execute(
+            "UPDATE files SET account=?1 WHERE account=?2",
+            params![next, old],
+        )?;
+        conn.execute(
+            "UPDATE OR IGNORE quotas SET account=?1 WHERE account=?2",
+            params![next, old],
+        )?;
+        conn.execute("DELETE FROM quotas WHERE account=?1", [&old])?;
+        conn.execute(
+            "UPDATE OR IGNORE copies SET account=?1 WHERE account=?2",
+            params![next, old],
+        )?;
+        conn.execute("DELETE FROM copies WHERE account=?1", [&old])?;
+        conn.execute(
+            "UPDATE copies SET owner=?1 WHERE owner=?2",
+            params![next, old],
+        )?;
+        conn.execute("DELETE FROM copies WHERE account=owner", [])?;
+        conn.execute("DELETE FROM accounts WHERE id=?1", [&old])?;
+        for prefix in ["opencode-watermark:", "statscache:", "statscache-scale:"] {
+            conn.execute("DELETE FROM meta WHERE key=?1", [format!("{prefix}{old}")])?;
+        }
+    }
     Ok(())
 }
 

@@ -616,7 +616,10 @@ fn activity(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
                     (&event.model, 16),
                     (snapshot.recent_projects[&event.project].as_str(), 13),
                     (&compact(u.input as f64), 7),
-                    (&compact((u.cache_read + u.cache_write) as f64), 7),
+                    (
+                        &compact(u.cache_read.saturating_add(u.cache_write) as f64),
+                        7,
+                    ),
                     (&compact(u.output as f64), 7),
                     (&compact(u.total() as f64), 7),
                 ],

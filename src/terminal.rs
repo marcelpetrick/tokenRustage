@@ -418,9 +418,12 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: Tz) -> Result<()
                         write!(stdout, "\x07")?;
                     }
                     if runtime.config.alerts.notify {
-                        let _ = std::process::Command::new("notify-send")
-                            .args(["--app-name=tokenUsage2", "tokenUsage2", message])
-                            .spawn();
+                        let message = crate::render::clean(message);
+                        std::thread::spawn(move || {
+                            let _ = std::process::Command::new("notify-send")
+                                .args(["--app-name=tokenUsage2", "tokenUsage2", &message])
+                                .status();
+                        });
                     }
                 }
             }

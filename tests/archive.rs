@@ -269,3 +269,59 @@ fn migrates_version_one_and_protects_future_or_invalid_archives() {
     assert!(Archive::open(Some(&temp.path().join("corrupt"))).is_err());
     assert!(Archive::open(None).unwrap().events().unwrap().is_empty());
 }
+
+#[test]
+fn rejects_agent_databases_and_merges_legacy_account_spellings() {
+    let scratch = tempdir().unwrap();
+    let home = scratch.path();
+    let source = home.join("source");
+    fs::create_dir(&source).unwrap();
+    let database = source.join("opencode.db");
+    let foreign = Connection::open(&database).unwrap();
+    foreign
+        .execute_batch("CREATE TABLE message(id TEXT,time_updated,data);")
+        .unwrap();
+    assert!(
+        Archive::open(Some(&database))
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("different SQLite")
+    );
+    let count: u64 = foreign
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name='meta'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let file = home.join("test.sqlite");
+    let mut archive = Archive::open(Some(&file)).unwrap();
+    let other = Connection::open(&file).unwrap();
+    let paths = Paths::new(home.into(), &Env::new());
+    let mut config = Config::default();
+    config
+        .discovery
+        .opencode_dbs
+        .push("~/source/opencode.db".into());
+    let found = discover(&paths, &Env::new(), &config, &home.join("proc"));
+    let new = &found.accounts[0].id;
+    let old = "opencode:~/spelling";
+    other
+        .execute(
+            "INSERT INTO accounts VALUES (?1,'opencode','opencode',?2,NULL,NULL,100)",
+            params![old, database.to_str().unwrap()],
+        )
+        .unwrap();
+    other.execute("INSERT INTO events VALUES (?1,1795520000,'opencode',?2,'model','local','project','session',45,0,0,0,0,0,0)",params![format!("opencode:{old}:message"),old]).unwrap();
+    other.execute("INSERT INTO events VALUES (?1,1795520000,'opencode',?2,'model','local','project','session',20,0,0,0,0,0,0)",params![format!("opencode:{new}:message"),new]).unwrap();
+    assert!(scan(&mut archive, &found.accounts, &paths, 1_798_900_000.0).is_ok());
+    let events = archive.events().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].key, format!("opencode:{new}:message"));
+    assert_eq!(events[0].account, *new);
+    assert_eq!(events[0].usage.total(), 45);
+    assert_eq!(archive.accounts().unwrap().len(), 1);
+}

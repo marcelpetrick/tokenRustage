@@ -18,7 +18,11 @@ pub struct Usage {
 
 impl Usage {
     pub fn total(self) -> u64 {
-        self.input + self.cache_read + self.cache_write + self.output + self.unsplit
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+            .saturating_add(self.output)
+            .saturating_add(self.unsplit)
     }
 }
 

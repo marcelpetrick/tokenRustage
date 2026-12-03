@@ -4,9 +4,8 @@
 use crate::projects::Projects;
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, Days, Months, NaiveDate, SecondsFormat};
-use chrono_tz::Tz;
 use clap::ValueEnum;
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -38,42 +37,42 @@ impl Period {
             Self::Month => 12,
         }
     }
-    fn start(self, day: NaiveDate) -> NaiveDate {
+    fn start(self, day: Date) -> Date {
         match self {
             Self::Day => day,
-            Self::Week => day - Days::new(u64::from(day.weekday().num_days_from_monday())),
-            Self::Month => day.with_day(1).unwrap(),
+            Self::Week => day - day.weekday().to_monday_zero_offset().days(),
+            Self::Month => day.first_of_month(),
         }
     }
-    fn earlier(self, start: NaiveDate, back: usize) -> NaiveDate {
+    fn earlier(self, start: Date, back: usize) -> Date {
         match self {
-            Self::Day => start - Days::new(back as u64),
-            Self::Week => start - Days::new(back as u64 * 7),
-            Self::Month => start - Months::new(back as u32),
+            Self::Day => start - (back as i64).days(),
+            Self::Week => start - (back as i64).weeks(),
+            Self::Month => start - (back as i64).months(),
         }
     }
-    fn span(self, first: NaiveDate, last: NaiveDate) -> usize {
+    fn span(self, first: Date, last: Date) -> usize {
         let start = self.start(first);
         let last = self.start(last);
         1 + match self {
-            Self::Day => (last - start).num_days() as usize,
-            Self::Week => ((last - start).num_days() / 7) as usize,
+            Self::Day => (last.duration_since(start).as_secs() / 86_400) as usize,
+            Self::Week => ((last.duration_since(start).as_secs() / 86_400) / 7) as usize,
             Self::Month => {
-                ((last.year() - start.year()) * 12 + last.month() as i32 - start.month() as i32)
-                    as usize
+                ((i32::from(last.year()) - i32::from(start.year())) * 12 + last.month() as i32
+                    - start.month() as i32) as usize
             }
         }
     }
-    fn label(self, start: NaiveDate) -> String {
+    fn label(self, start: Date) -> String {
         match self {
-            Self::Day => start.format("%a %d %b %Y").to_string(),
+            Self::Day => start.strftime("%a %d %b %Y").to_string(),
             Self::Week => format!(
                 "week {} · {} - {}",
-                start.iso_week().week(),
-                start.format("%d %b"),
-                (start + Days::new(6)).format("%d %b")
+                start.iso_week_date().week(),
+                start.strftime("%d %b"),
+                (start + 6.days()).strftime("%d %b")
             ),
-            Self::Month => start.format("%B %Y").to_string(),
+            Self::Month => start.strftime("%B %Y").to_string(),
         }
     }
 }
@@ -234,7 +233,7 @@ pub struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, usage: Usage, cost: Option<f64>, day: NaiveDate, today: NaiveDate) {
+    fn add(&mut self, usage: Usage, cost: Option<f64>, day: Date, today: Date) {
         self.all.add(usage, cost);
         if day >= Period::Month.start(today) {
             self.month.add(usage, cost);
@@ -250,7 +249,7 @@ impl Totals {
 
 #[derive(Serialize)]
 pub struct Bucket {
-    pub start: NaiveDate,
+    pub start: Date,
     pub label: String,
     pub total: Tally,
     pub cache_share: f64,
@@ -280,7 +279,7 @@ pub struct Row {
 
 pub struct Snapshot {
     pub now: f64,
-    pub tz: Tz,
+    pub tz: TimeZone,
     pub totals: Totals,
     pub rate: Tally,
     pub accounts: Vec<Row>,
@@ -300,12 +299,13 @@ pub struct Dataset {
     pub quotas: Vec<Quota>,
 }
 
-pub fn iso(ts: Option<f64>, tz: Tz) -> Option<String> {
+pub fn iso(ts: Option<f64>, tz: &TimeZone) -> Option<String> {
     ts.filter(|value| *value != 0.0)
         .and_then(date_time)
         .map(|d| {
-            d.with_timezone(&tz)
-                .to_rfc3339_opts(SecondsFormat::Secs, false)
+            d.to_zoned_datetime(tz.clone())
+                .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                .to_string()
         })
 }
 
@@ -366,13 +366,12 @@ impl Dataset {
         &self,
         view: &View,
         now: f64,
-        tz: Tz,
+        tz: &TimeZone,
         width: Option<usize>,
         pricing: &Pricing,
         settings: &Alerts,
     ) -> Snapshot {
-        use chrono::Timelike;
-        let today = date_time(now).unwrap().with_timezone(&tz).date_naive();
+        let today = date_time(now).unwrap().to_zoned_datetime(tz.clone()).date();
         let wanted = |id: &str| view.account.as_deref().is_none_or(|account| account == id);
         let mut label_counts = BTreeMap::new();
         for row in &self.accounts {
@@ -392,7 +391,7 @@ impl Dataset {
             .collect();
         let mut snapshot = Snapshot {
             now,
-            tz,
+            tz: tz.clone(),
             totals: Totals::default(),
             rate: Tally::default(),
             accounts: self
@@ -438,7 +437,7 @@ impl Dataset {
                 .find_map(|e| date_time(e.ts))
                 .map_or(view.period.fallback(), |when| {
                     view.period
-                        .span(when.with_timezone(&tz).date_naive(), today)
+                        .span(when.to_zoned_datetime(tz.clone()).date(), today)
                 });
         snapshot.span = count;
         let length = width.map_or(count, |size| count.min(size.max(1)));
@@ -470,8 +469,8 @@ impl Dataset {
             let Some(time) = date_time(event.ts) else {
                 continue;
             };
-            let time = time.with_timezone(&tz);
-            let day = time.date_naive();
+            let time = time.to_zoned_datetime(tz.clone());
+            let day = time.date();
             let usage = event.usage;
             let cost = pricing.estimate(event);
             let age = now - event.ts;
@@ -501,8 +500,9 @@ impl Dataset {
                         .or_default();
                     *tally = tally.saturating_add(usage.total());
                 }
-                if (today - day).num_days() < 28 {
-                    let slot = &mut snapshot.heatmap[day.weekday().num_days_from_monday() as usize]
+                if (today.duration_since(day).as_secs() / 86_400) < 28 {
+                    let slot = &mut snapshot.heatmap
+                        [day.weekday().to_monday_zero_offset() as usize]
                         [time.hour() as usize];
                     *slot = slot.saturating_add(usage_value(usage, view.metric));
                 }
@@ -561,8 +561,8 @@ impl Dataset {
                     let clock = |ts| {
                         date_time(ts)
                             .unwrap()
-                            .with_timezone(&tz)
-                            .format("%H:%M")
+                            .to_zoned_datetime(tz.clone())
+                            .strftime("%H:%M")
                             .to_string()
                     };
                     row.extra = format!("{} → {}", clock(row.first), clock(row.last));
@@ -658,10 +658,10 @@ impl Snapshot {
             let quotas: Vec<_> = row.quotas.iter().map(|q| {
                 let rolled = rolled(q, self.now);
                 json!({"window":q.window, "used_percent": (!rolled).then_some(q.used_percent), "rolled":rolled,
-                    "resets_at":iso(q.resets_at.filter(|_| !rolled), self.tz), "observed_at":iso(Some(q.observed_at), self.tz), "source":q.source})
+                    "resets_at":iso(q.resets_at.filter(|_| !rolled), &self.tz), "observed_at":iso(Some(q.observed_at), &self.tz), "source":q.source})
             }).collect();
             json!({"id":a.id, "label":a.label, "tool":a.tool, "identity":identity, "plan":a.plan,
-                "running":a.running, "archived":a.origin == "archive", "last_request":iso(row.last,self.tz),
+                "running":a.running, "archived":a.origin == "archive", "last_request":iso(row.last,&self.tz),
                 "today":row.totals.today,"week":row.totals.week,"month":row.totals.month,"all":row.totals.all,"quotas":quotas})
         }).collect();
         let u = self.rate.usage;
@@ -678,7 +678,7 @@ impl Snapshot {
             .iter()
             .map(|(k, v)| (*k, round(*v as f64 / 5.0, 10.0)))
             .collect();
-        json!({"generated_at":iso(Some(self.now),self.tz), "period":view.period,"group":view.group,"metric":view.metric,
+        json!({"generated_at":iso(Some(self.now),&self.tz), "period":view.period,"group":view.group,"metric":view.metric,
             "totals":self.totals,"rate_tokens_per_minute":per_minute["total"],"fresh_rate_tokens_per_minute":per_minute["fresh"],
             "rate":{"window_seconds":300,"requests":self.rate.calls,"tokens":tokens,"tokens_per_minute":per_minute},
             "provider_status":provider_status, "accounts":rows,"buckets":self.buckets,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marcel Petrick
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -99,28 +99,26 @@ pub fn count(value: &Value) -> u64 {
         .map_or(0, |number| number as u64)
 }
 
-pub fn date_time(ts: f64) -> Option<DateTime<Utc>> {
+pub fn date_time(ts: f64) -> Option<Timestamp> {
     if !(-62_104_060_800.0..253_370_764_800.0).contains(&ts) {
         return None;
     }
-    let whole = ts.floor();
-    DateTime::from_timestamp(whole as i64, ((ts - whole) * 1e9) as u32)
+    let whole = ts.trunc();
+    Timestamp::new(whole as i64, ((ts - whole) * 1e9) as i32).ok()
+}
+
+pub fn unix_seconds(timestamp: Timestamp) -> f64 {
+    timestamp.as_second() as f64 + f64::from(timestamp.subsec_nanosecond()) / 1e9
 }
 
 fn stamp(value: &Value) -> Option<f64> {
     let source = value.as_str()?;
-    let parsed = DateTime::parse_from_rfc3339(source)
-        .map(|time| time.to_utc())
-        .ok()
-        .or_else(|| {
-            ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"]
-                .iter()
-                .find_map(|pattern| NaiveDateTime::parse_from_str(source, pattern).ok())
-                .map(|time| time.and_utc())
-        })?;
-    (2..=9998)
-        .contains(&parsed.year())
-        .then(|| parsed.timestamp() as f64 + f64::from(parsed.timestamp_subsec_nanos()) / 1e9)
+    let time = source.parse::<Timestamp>().ok().or_else(|| {
+        let local = source.parse::<DateTime>().ok()?;
+        TimeZone::UTC.to_timestamp(local).ok()
+    })?;
+    let seconds = unix_seconds(time);
+    date_time(seconds).map(|_| seconds)
 }
 
 pub fn claude(account: &str, line: &[u8]) -> serde_json::Result<Option<Event>> {

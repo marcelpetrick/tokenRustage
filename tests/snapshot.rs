@@ -23,7 +23,7 @@ fn metrics_buckets_exports_and_stale_quota() {
     let snapshot = source.snapshot(
         &view,
         now + 6_000.0,
-        chrono_tz::Europe::Berlin,
+        &jiff::tz::TimeZone::get("Europe/Berlin").unwrap(),
         Some(4),
         &Pricing::default(),
         &Alerts {
@@ -59,7 +59,7 @@ fn metrics_buckets_exports_and_stale_quota() {
     let snap = source.snapshot(
         &view,
         now,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         None,
         &Pricing::default(),
         &Alerts {
@@ -75,7 +75,7 @@ fn metrics_buckets_exports_and_stale_quota() {
         snap.totals.month.total as f64
     );
     assert!(snap.totals.all.value(Metric::Cost) > 0.0);
-    assert_eq!(iso(None, chrono_tz::UTC), None);
+    assert_eq!(iso(None, &jiff::tz::TimeZone::UTC), None);
     assert_eq!(mask("API key"), "API key");
     assert_eq!(compact(1e12), "1.0T");
     assert_eq!(compact(1e9), "1.0G");
@@ -130,4 +130,62 @@ fn route_specific_pricing_context_tiers_and_configuration() {
     assert!((rates.estimate(&event).unwrap() - 0.20006).abs() < 1e-10);
     let bad: Config = toml::from_str("[prices.test]\ninput=-1\noutput=2").unwrap();
     assert!(Pricing::from_config(&bad).is_err());
+}
+
+#[test]
+fn buckets_and_heatmaps_follow_local_days_across_dst_transitions() {
+    use jiff::{Timestamp, tz::TimeZone};
+    use tokenrustage::records::unix_seconds;
+    use tokenrustage::snapshot::Dataset;
+
+    let zone = TimeZone::get("Europe/Berlin").unwrap();
+    let fixture = demo::dataset(1_798_900_000.0).events.remove(0);
+    let at = |s: &str| unix_seconds(s.parse::<Timestamp>().unwrap());
+    for (first, second, now, hours) in [
+        (
+            "2026-03-29T00:30:00Z",
+            "2026-03-29T01:30:00Z",
+            "2026-03-29T22:30:00Z",
+            [1, 3],
+        ),
+        (
+            "2026-10-25T00:15:00Z",
+            "2026-10-25T01:15:00Z",
+            "2026-10-25T21:00:00Z",
+            [2, 2],
+        ),
+    ] {
+        let events = [first, second]
+            .into_iter()
+            .map(|ts| Event {
+                ts: at(ts),
+                usage: Usage {
+                    input: 1,
+                    ..Usage::default()
+                },
+                ..fixture.clone()
+            })
+            .collect();
+        let data = Dataset {
+            accounts: vec![],
+            events,
+            quotas: vec![],
+        };
+        let report = data.snapshot(
+            &View::default(),
+            at(now),
+            &zone,
+            None,
+            &Pricing::default(),
+            &Alerts::default(),
+        );
+        assert_eq!(report.buckets[0].total.total, 2);
+        for hour in hours {
+            assert_eq!(
+                report.heatmap[6][hour],
+                if hours[0] == hours[1] { 2 } else { 1 }
+            );
+        }
+        assert_eq!(report.heatmap[6].into_iter().sum::<u64>(), 2);
+    }
 }

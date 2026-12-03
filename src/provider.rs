@@ -80,7 +80,7 @@ impl Status {
         }
     }
 
-    pub fn json(&self, tz: chrono_tz::Tz) -> Value {
+    pub fn json(&self, tz: &jiff::tz::TimeZone) -> Value {
         json!({"provider":self.provider,"health":self.health,"detail":self.detail,"checked_at":iso(self.checked_at,tz),"url":self.url})
     }
 }

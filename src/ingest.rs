@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use blake2::{Blake2s256, Digest};
-use chrono::{Datelike, NaiveDate};
+use jiff::{civil::Date, tz::TimeZone};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -276,30 +276,30 @@ fn quota_files(
     Ok(())
 }
 
-fn stored_days(data: &Value) -> impl Iterator<Item = (NaiveDate, &serde_json::Map<String, Value>)> {
+fn stored_days(data: &Value) -> impl Iterator<Item = (Date, &serde_json::Map<String, Value>)> {
     data["dailyModelTokens"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|day| {
-            let date = day["date"].as_str()?.parse::<NaiveDate>().ok()?;
+            let date = day["date"].as_str()?.parse::<Date>().ok()?;
             (2..=9998)
                 .contains(&date.year())
                 .then_some((date, day["tokensByModel"].as_object()?))
         })
 }
 
-fn cache_scale(data: &Value, requests: &[Event], first: Option<NaiveDate>) -> (f64, usize) {
+fn cache_scale(data: &Value, requests: &[Event], first: Option<Date>) -> (f64, usize) {
     let mut logged = BTreeMap::new();
     for event in requests {
-        if let Some(date) = date_time(event.ts).map(|t| t.date_naive()) {
+        if let Some(date) = date_time(event.ts).map(|t| t.to_zoned_datetime(TimeZone::UTC).date()) {
             *logged.entry((date, event.model.as_str())).or_insert(0.0) +=
                 event.usage.total() as f64;
         }
     }
     let computed = data["lastComputedDate"]
         .as_str()
-        .and_then(|str| str.parse::<NaiveDate>().ok());
+        .and_then(|str| str.parse::<Date>().ok());
     let mut pairs = Vec::new();
     for (date, models) in stored_days(data) {
         if first.is_some_and(|start| date <= start) || computed.is_some_and(|end| date >= end) {
@@ -349,7 +349,9 @@ fn backfill(conn: &Connection, account: &Account, report: &mut Scan) -> Result<(
         [&account.id],
         |r| r.get(0),
     )?;
-    let first = first_ts.and_then(date_time).map(|t| t.date_naive());
+    let first = first_ts
+        .and_then(date_time)
+        .map(|t| t.to_zoned_datetime(TimeZone::UTC).date());
     let own: u64 = conn.query_row(
         "SELECT count(*) FROM events WHERE account=?1 AND key NOT LIKE 'claude-daily:%'",
         [&account.id],
@@ -401,7 +403,10 @@ fn backfill(conn: &Connection, account: &Account, report: &mut Scan) -> Result<(
         if first.is_some_and(|start| date >= start) {
             continue;
         }
-        let ts = date.and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp() as f64;
+        let ts = TimeZone::UTC
+            .to_timestamp(date.at(12, 0, 0, 0))
+            .unwrap()
+            .as_second() as f64;
         for (model, raw) in models {
             let unsplit = (records::count(raw) as f64 * scale).round_ties_even() as u64;
             if unsplit == 0 {

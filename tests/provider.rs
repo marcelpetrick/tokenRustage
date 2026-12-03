@@ -52,7 +52,10 @@ fn status_only_uses_tracked_components() {
     ] {
         let status = parse(endpoint, &body(a, b), 1_798_900_000.0);
         assert_eq!(status.health, health);
-        assert_eq!(status.json(chrono_tz::UTC)["health"], health.name());
+        assert_eq!(
+            status.json(&jiff::tz::TimeZone::UTC)["health"],
+            health.name()
+        );
         statuses.push(status);
     }
     let time = 1_798_900_000.0;
@@ -66,7 +69,7 @@ fn status_only_uses_tracked_components() {
     let snapshot = dataset.snapshot(
         &view,
         time + 6000.0,
-        chrono_tz::UTC,
+        &jiff::tz::TimeZone::UTC,
         Some(12),
         &Pricing::default(),
         &Alerts::default(),

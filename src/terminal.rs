@@ -12,12 +12,12 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use chrono_tz::Tz;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute, terminal,
 };
+use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
@@ -303,8 +303,8 @@ pub fn export(snapshot: &Snapshot, view: &View, directory: &Path) -> Result<(Pat
     private_directory(directory)?;
     let ts = date_time(snapshot.now)
         .unwrap()
-        .with_timezone(&snapshot.tz)
-        .format("%Y%m%d-%H%M%S");
+        .to_zoned_datetime(snapshot.tz.clone())
+        .strftime("%Y%m%d-%H%M%S");
     let mut timeline = NamedTempFile::new_in(directory)?;
     let mut detail = NamedTempFile::new_in(directory)?;
     snapshot.write_csv(view, &mut timeline, false)?;
@@ -359,7 +359,7 @@ pub fn width_for_buckets(width: u16) -> usize {
     usize::from(width.min(300).saturating_sub(12)) / 3
 }
 
-pub fn run(mut runtime: Runtime, view: View, factory: View, tz: Tz) -> Result<()> {
+pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Result<()> {
     let signal = Arc::new(AtomicBool::new(false));
     let interrupted = Arc::clone(&signal);
     ctrlc::set_handler(move || interrupted.store(true, Ordering::Relaxed))?;
@@ -391,7 +391,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: Tz) -> Result<()
             let data = runtime.data.snapshot(
                 view,
                 time,
-                tz,
+                &tz,
                 Some(width_for_buckets(width)),
                 &runtime.pricing,
                 &runtime.config.alerts,

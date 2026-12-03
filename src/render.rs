@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use chrono::Datelike;
 use ratatui_core::{
     buffer::Buffer,
     layout::Rect,
@@ -424,9 +423,9 @@ fn timeline(
             canvas.put(x, bottom, "░", 1, DIM);
         }
         let date = match view.period {
-            Period::Day => bucket.start.format("%d").to_string(),
-            Period::Week => format!("W{:02}", bucket.start.iso_week().week()),
-            Period::Month => bucket.start.format("%b").to_string(),
+            Period::Day => bucket.start.strftime("%d").to_string(),
+            Period::Week => format!("W{:02}", bucket.start.iso_week_date().week()),
+            Period::Month => bucket.start.strftime("%b").to_string(),
         };
         let selected = snapshot.selected == index;
         if step >= 3 || index % 3 == 0 || selected {
@@ -603,8 +602,8 @@ fn activity(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
         {
             let clock = date_time(event.ts)
                 .unwrap()
-                .with_timezone(&snapshot.tz)
-                .format("%H:%M:%S")
+                .to_zoned_datetime(snapshot.tz.clone())
+                .strftime("%H:%M:%S")
                 .to_string();
             let u = event.usage;
             columns(
@@ -660,8 +659,8 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
     }
     let clock = date_time(snapshot.now)
         .unwrap()
-        .with_timezone(&snapshot.tz)
-        .format("%a %d %b %H:%M:%S");
+        .to_zoned_datetime(snapshot.tz.clone())
+        .strftime("%a %d %b %H:%M:%S");
     let summary = format!(
         "◆ tokenUsage2 {}  {}    Today {}  ·  Week {}  ·  Month {}  ·  All {}    {}/min incl cache · {}/min fresh · 5m avg",
         env!("CARGO_PKG_VERSION"),

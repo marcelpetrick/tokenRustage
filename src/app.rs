@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use chrono::Utc;
-use chrono_tz::Tz;
 use clap::{ArgAction, Parser, ValueEnum};
+use jiff::{Timestamp, tz::TimeZone};
 
 use crate::archive::{Archive, meta};
 use crate::demo;
@@ -244,7 +243,7 @@ impl Runtime {
                     "  {} quota from {} · observed {}",
                     quota.window,
                     quota.source,
-                    iso(Some(quota.observed_at), chrono_tz::UTC)
+                    iso(Some(quota.observed_at), &TimeZone::UTC)
                         .unwrap_or_else(|| "unknown".into())
                 ));
             }
@@ -295,28 +294,24 @@ impl Runtime {
 }
 
 pub fn now() -> f64 {
-    let now = Utc::now();
-    now.timestamp() as f64 + f64::from(now.timestamp_subsec_nanos()) / 1e9
+    crate::records::unix_seconds(Timestamp::now())
 }
 
-fn timezone(explicit: Option<&str>, env: &Env) -> Result<Tz> {
+fn timezone(explicit: Option<&str>, env: &Env) -> Result<TimeZone> {
     if let Some(name) = explicit {
-        return name
-            .parse()
-            .map_err(|_| anyhow::anyhow!("unknown time zone: {name}"));
+        return TimeZone::get(name).map_err(|_| anyhow::anyhow!("unknown time zone: {name}"));
     }
-    let from_env = env
-        .get("TZ")
-        .map(|name| name.trim_start_matches(':'))
-        .and_then(|name| {
-            name.parse().ok().or_else(|| {
-                name.split_once("zoneinfo/")
-                    .and_then(|(_, zone)| zone.parse().ok())
-            })
-        });
-    Ok(from_env
-        .or_else(|| iana_time_zone::get_timezone().ok()?.parse().ok())
-        .unwrap_or(chrono_tz::UTC))
+    let value = env.get("TZ").map(|name| name.trim_start_matches(':'));
+    let found = value.and_then(|name| {
+        if name.starts_with('/') {
+            TimeZone::try_system_with_tz_env(Some(name.as_bytes())).ok()
+        } else {
+            TimeZone::get(name).ok()
+        }
+    });
+    Ok(found
+        .or_else(|| TimeZone::try_system_with_tz_env(None).ok())
+        .unwrap_or(TimeZone::UTC))
 }
 
 fn factory(env: &Env) -> View {
@@ -406,7 +401,7 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     let snapshot = runtime.data.snapshot(
         &view,
         time,
-        tz,
+        &tz,
         bucket_width,
         &runtime.pricing,
         &runtime.config.alerts,
@@ -423,7 +418,7 @@ pub fn run(args: Args, env: Env) -> Result<()> {
                     .providers
                     .statuses()
                     .iter()
-                    .map(|status| status.json(tz))
+                    .map(|status| status.json(&tz))
                     .collect::<Vec<_>>(),
             ),
         )?;

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Marcel Petrick
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::projects::Projects;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use chrono::{Datelike, Days, Months, NaiveDate, SecondsFormat};
 use chrono_tz::Tz;
@@ -287,6 +287,7 @@ pub struct Snapshot {
     pub buckets: Vec<Bucket>,
     pub breakdown: Vec<Breakdown>,
     pub recent: Vec<Event>,
+    pub recent_projects: BTreeMap<String, String>,
     pub heatmap: [[u64; 24]; 7],
     pub selected: usize,
     pub span: usize,
@@ -324,22 +325,12 @@ pub fn mask(identity: &str) -> String {
     }
 }
 
-pub fn project(raw: &str) -> &str {
-    if raw.is_empty() {
-        "(unknown project)"
-    } else {
-        Path::new(raw)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(raw)
-    }
-}
-
 fn group_key(
     event: &Event,
     group: Group,
     names: &BTreeMap<&str, String>,
     pricing: &Pricing,
+    projects: &Projects,
 ) -> String {
     match group {
         Group::Account => names
@@ -349,10 +340,10 @@ fn group_key(
         Group::Tool => event.tool.name().into(),
         Group::Backend => pricing.backend(event).into(),
         Group::Model => event.model.clone(),
-        Group::Project => project(&event.project).into(),
+        Group::Project => projects.label(&event.project).into(),
         Group::Session => format!(
             "{} · {}",
-            project(&event.project),
+            projects.label(&event.project),
             if event.session.is_empty() {
                 "-".into()
             } else {
@@ -425,6 +416,7 @@ impl Dataset {
             buckets: Vec::new(),
             breakdown: Vec::new(),
             recent: Vec::new(),
+            recent_projects: BTreeMap::new(),
             heatmap: [[0; 24]; 7],
             selected: 0,
             span: 0,
@@ -468,6 +460,10 @@ impl Dataset {
                 groups: BTreeMap::new(),
             });
         }
+        let projects = Projects::new(
+            self.events.iter().map(|event| event.project.as_str()),
+            &std::env::temp_dir(),
+        );
         let mut detail = BTreeMap::new();
         let mut active_minutes = BTreeMap::<i64, u64>::new();
         for event in visible {
@@ -520,11 +516,11 @@ impl Dataset {
                 bucket.total.add(usage, cost);
                 bucket
                     .groups
-                    .entry(group_key(event, view.group, &names, pricing))
+                    .entry(group_key(event, view.group, &names, pricing, &projects))
                     .or_default()
                     .add(usage, cost);
                 if index == snapshot.selected {
-                    let name = group_key(event, view.detail, &names, pricing);
+                    let name = group_key(event, view.detail, &names, pricing, &projects);
                     let extra = match view.detail {
                         Group::Model => pricing.backend(event),
                         Group::Account => event.tool.name(),
@@ -549,6 +545,11 @@ impl Dataset {
             .filter(|e| e.ts <= now && wanted(&e.account) && e.usage.unsplit == 0)
             .take(16)
             .cloned()
+            .collect();
+        snapshot.recent_projects = snapshot
+            .recent
+            .iter()
+            .map(|event| (event.project.clone(), projects.label(&event.project).into()))
             .collect();
         for bucket in &mut snapshot.buckets {
             bucket.cache_share = round(bucket.total.cache_share(), 10_000.0);
@@ -660,7 +661,7 @@ impl Snapshot {
                     "resets_at":iso(q.resets_at.filter(|_| !rolled), self.tz), "observed_at":iso(Some(q.observed_at), self.tz), "source":q.source})
             }).collect();
             json!({"id":a.id, "label":a.label, "tool":a.tool, "identity":identity, "plan":a.plan,
-                "running":usize::from(a.running), "archived":a.origin == "archive", "last_request":iso(row.last,self.tz),
+                "running":a.running, "archived":a.origin == "archive", "last_request":iso(row.last,self.tz),
                 "today":row.totals.today,"week":row.totals.week,"month":row.totals.month,"all":row.totals.all,"quotas":quotas})
         }).collect();
         let u = self.rate.usage;

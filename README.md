@@ -99,3 +99,9 @@ and verifies the requested image by default, or checks an existing local image
 with `--existing`. It checks version and image metadata, ingests a fixture
 from a read-only mount and reopens the persisted archive without network access.
 `scripts/version.sh` prints the Cargo package version for packaging and CI.
+
+Project grouping collapses nested working directories into their Git worktree
+root when that metadata is available. If two repositories share a name, the
+dashboard adds enough parent directories to distinguish them. Claude launcher
+hints come from shell assignments and recognized running sessions. The
+dashboard retains the host and model labels and drops URL credentials.

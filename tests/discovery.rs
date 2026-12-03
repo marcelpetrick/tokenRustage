@@ -77,6 +77,32 @@ fn discovery_precedence_identities_and_processes() {
     );
     file(home, "proc/12/comm", "claude\n");
     file(home, "proc/13/comm", "other\n");
+    file(home, "proc/14/comm", "codex\n");
+    file(
+        home,
+        "proc/14/cmdline",
+        b"codex\0--model\0gpt-5.4\0app-server\0",
+    );
+    file(home, "proc/15/comm", "opencode\n");
+    file(home, "proc/16/comm", "node\n");
+    file(
+        home,
+        "proc/16/cmdline",
+        b"node\0/usr/share/@anthropic-ai/claude-code/cli.js\0--model\0test-model\0chat\0",
+    );
+    file(
+        home,
+        "proc/16/environ",
+        b"ANTHROPIC_BASE_URL=http://user:secret@127.0.0.1:11434\0",
+    );
+    file(home, "proc/17/comm", "claude\n");
+    file(home, "proc/17/cmdline", b"claude\0--model=secondary\0");
+    file(
+        home,
+        "proc/17/environ",
+        b"ANTHROPIC_BASE_URL=http://localhost:5000\0",
+    );
+
     fs::create_dir_all(home.join("proc/no-pid")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(home.join(".codex"), home.join(".codex-alias")).unwrap();
@@ -115,7 +141,11 @@ enabled = true
     assert!(get("fish-code").origin.starts_with("rc:"));
     assert_eq!(get("codex-env").identity.as_deref(), Some("API key"));
     assert_eq!(get("claude").plan.as_deref(), Some("max 20x"));
-    assert!(get("claude").running && get("private").running);
+    assert_eq!(get("claude").running, 3);
+    assert_eq!(get("opencode").running, 1);
+    assert_eq!(get("work").running, 0);
+    assert_eq!(found.hints.len(), 2);
+    assert_eq!(get("private").running, 1);
     assert_eq!(get("claude-xdg").identity.as_deref(), Some("API key"));
     assert_eq!(get("opencode-2").tool, Tool::Opencode);
     assert!(

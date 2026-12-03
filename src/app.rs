@@ -169,6 +169,7 @@ impl Runtime {
     pub fn refresh(&mut self, now: f64) -> Result<()> {
         if let Some(archive) = &mut self.archive {
             self.found = discover(&self.paths, &self.env, &self.config, Path::new("/proc"));
+            self.pricing.set_hints(&self.found.hints);
             self.report = scan(archive, &self.found.accounts, &self.paths, now)?;
             self.duplicates = archive.copies()?;
             let mut accounts = self.found.accounts.clone();
@@ -271,6 +272,13 @@ impl Runtime {
             {
                 lines.push(format!("  {copied} copied records counted under {owner}"));
             }
+        }
+        for hint in &self.found.hints {
+            let models = hint.models.iter().cloned().collect::<Vec<_>>().join(", ");
+            lines.push(format!(
+                "{} · {} · {} · {}",
+                hint.launcher, hint.label, models, hint.source
+            ));
         }
         lines.extend(
             self.found

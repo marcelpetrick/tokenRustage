@@ -15,9 +15,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::provider::{Health, Status};
 use crate::records::date_time;
-use crate::snapshot::{
-    Group, Metric, Period, Row, Snapshot, Tally, Theme, View, compact, mask, project,
-};
+use crate::snapshot::{Group, Metric, Period, Row, Snapshot, Tally, Theme, View, compact, mask};
 
 const COLORS: [u8; 20] = [
     45, 80, 207, 220, 111, 209, 157, 141, 215, 87, 203, 75, 118, 179, 105, 121, 218, 228, 81, 166,
@@ -232,8 +230,8 @@ fn accounts(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
             snapshot
                 .accounts
                 .iter()
-                .filter(|r| r.account.running)
-                .count()
+                .map(|r| r.account.running)
+                .sum::<u32>()
         ),
     );
     let name_width = if wide { 31 } else { 13 };
@@ -266,7 +264,7 @@ fn accounts(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
     {
         let y = rect.y + 2 + index as u16;
         let account = &row.account;
-        let marker = if account.running {
+        let marker = if account.running > 0 {
             "●"
         } else if account.origin == "archive" {
             "○"
@@ -616,7 +614,7 @@ fn activity(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
                 &[
                     (&clock, 8),
                     (&event.model, 16),
-                    (project(&event.project), 13),
+                    (snapshot.recent_projects[&event.project].as_str(), 13),
                     (&compact(u.input as f64), 7),
                     (&compact((u.cache_read + u.cache_write) as f64), 7),
                     (&compact(u.output as f64), 7),

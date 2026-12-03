@@ -112,7 +112,7 @@ impl Archive {
                 identity: row.get(4)?,
                 plan: row.get(5)?,
                 origin: "archive".into(),
-                running: false,
+                running: 0,
             });
         }
         Ok(accounts)

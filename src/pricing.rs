@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Marcel Petrick
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::backend::Hint;
 use anyhow::{Context, Result, bail};
 use glob::Pattern;
 use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::discovery::Config;
 use crate::records::{Event, Tool, Usage};
@@ -51,6 +53,7 @@ struct Custom {
 pub struct Pricing {
     configured: Vec<(Pattern, Rates)>,
     labels: Vec<(Pattern, String)>,
+    hints: BTreeMap<String, String>,
 }
 
 impl Pricing {
@@ -90,7 +93,35 @@ impl Pricing {
         for (pattern, label) in &config.backends {
             labels.push((Pattern::new(pattern)?, label.as_str().unwrap_or("").into()));
         }
-        Ok(Self { configured, labels })
+        Ok(Self {
+            configured,
+            labels,
+            hints: BTreeMap::new(),
+        })
+    }
+
+    pub fn set_hints(&mut self, hints: &[Hint]) {
+        let mut models = BTreeMap::<_, BTreeSet<_>>::new();
+        for hint in hints {
+            for model in &hint.models {
+                models
+                    .entry(model.clone())
+                    .or_default()
+                    .insert(hint.label.as_str());
+            }
+        }
+        self.hints = models
+            .into_iter()
+            .map(|(model, labels)| {
+                let labels = labels.into_iter().collect::<Vec<_>>();
+                let label = if labels.len() == 1 {
+                    labels[0].into()
+                } else {
+                    format!("multiple endpoints ({})", labels.join(" / "))
+                };
+                (model, label)
+            })
+            .collect();
     }
 
     pub fn backend<'a>(&'a self, event: &'a Event) -> &'a str {
@@ -106,6 +137,9 @@ impl Pricing {
         }
         if event.tool != Tool::Claude {
             return "unknown";
+        }
+        if let Some(label) = self.hints.get(&event.model) {
+            return label;
         }
         if event.model.starts_with("claude-") {
             "anthropic-compatible"

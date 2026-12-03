@@ -55,7 +55,7 @@ pub fn dataset(now: f64) -> Dataset {
             plan: (!plan.is_empty()).then(|| plan.into()),
             identity: (index < 3).then(|| format!("{label}@example.test")),
             origin: "demo".into(),
-            running: index < 2,
+            running: u32::from(index < 2),
         });
         for day in 0..(84 - index * 12) {
             let volume = (day * 17 + day * day * 11 + 3 + index * 5) % 70 + 12;

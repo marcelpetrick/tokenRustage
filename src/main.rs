@@ -13,7 +13,10 @@ fn main() -> ExitCode {
     match run(Args::parse(), env) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("tokenusage2: {error:#}");
+            eprintln!(
+                "tokenusage2: {}",
+                tokenrustage::render::clean(&format!("{error:#}"))
+            );
             ExitCode::from(2)
         }
     }

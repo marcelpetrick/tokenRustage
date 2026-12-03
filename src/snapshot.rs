@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::projects::Projects;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ValueEnum;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -325,12 +325,23 @@ pub fn mask(identity: &str) -> String {
     }
 }
 
+fn session_prefix(session: &str) -> String {
+    if session.is_empty() {
+        "-".into()
+    } else {
+        session.chars().take(8).collect()
+    }
+}
+
+type SessionKeys<'a> = BTreeMap<(&'a str, String), BTreeSet<&'a str>>;
+
 fn group_key(
     event: &Event,
     group: Group,
     names: &BTreeMap<&str, String>,
     pricing: &Pricing,
     projects: &Projects,
+    sessions: &SessionKeys<'_>,
 ) -> String {
     match group {
         Group::Account => names
@@ -341,15 +352,21 @@ fn group_key(
         Group::Backend => pricing.backend(event).into(),
         Group::Model => event.model.clone(),
         Group::Project => projects.label(&event.project).into(),
-        Group::Session => format!(
-            "{} · {}",
-            projects.label(&event.project),
-            if event.session.is_empty() {
-                "-".into()
+        Group::Session => {
+            let project = projects.label(&event.project);
+            let short = session_prefix(&event.session);
+            let key = (project, short);
+            let display = if sessions.get(&key).is_some_and(|ids| ids.len() > 1) {
+                if event.session.is_empty() {
+                    "(no session)"
+                } else {
+                    &event.session
+                }
             } else {
-                event.session.chars().take(8).collect::<String>()
-            }
-        ),
+                &key.1
+            };
+            format!("{project} · {display}")
+        }
     }
 }
 
@@ -463,6 +480,23 @@ impl Dataset {
             self.events.iter().map(|event| event.project.as_str()),
             &std::env::temp_dir(),
         );
+        let mut sessions = SessionKeys::new();
+        if view.group == Group::Session || view.detail == Group::Session {
+            let first = snapshot.buckets[0].start;
+            let last = snapshot.buckets.last().unwrap().start;
+            for event in visible.clone() {
+                if let Some(time) = date_time(event.ts) {
+                    let day = view.period.start(time.to_zoned_datetime(tz.clone()).date());
+                    if (first..=last).contains(&day) {
+                        let key = (
+                            projects.label(&event.project),
+                            session_prefix(&event.session),
+                        );
+                        sessions.entry(key).or_default().insert(&event.session);
+                    }
+                }
+            }
+        }
         let mut detail = BTreeMap::new();
         let mut active_minutes = BTreeMap::<i64, u64>::new();
         for event in visible {
@@ -516,11 +550,13 @@ impl Dataset {
                 bucket.total.add(usage, cost);
                 bucket
                     .groups
-                    .entry(group_key(event, view.group, &names, pricing, &projects))
+                    .entry(group_key(
+                        event, view.group, &names, pricing, &projects, &sessions,
+                    ))
                     .or_default()
                     .add(usage, cost);
                 if index == snapshot.selected {
-                    let name = group_key(event, view.detail, &names, pricing, &projects);
+                    let name = group_key(event, view.detail, &names, pricing, &projects, &sessions);
                     let extra = match view.detail {
                         Group::Model => pricing.backend(event),
                         Group::Account => event.tool.name(),

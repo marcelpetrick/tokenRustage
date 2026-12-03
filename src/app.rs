@@ -170,17 +170,18 @@ impl Runtime {
             self.found = discover(&self.paths, &self.env, &self.config, Path::new("/proc"));
             self.pricing.set_hints(&self.found.hints);
             self.report = scan(archive, &self.found.accounts, &self.paths, now)?;
-            self.duplicates = archive.copies()?;
+            let indexed = archive.read_state()?;
+            self.duplicates = indexed.copies;
             let mut accounts = self.found.accounts.clone();
-            for record in archive.accounts()? {
+            for record in indexed.accounts {
                 if !accounts.iter().any(|a| a.id == record.id) {
                     accounts.push(record);
                 }
             }
             self.data = Dataset {
                 accounts,
-                events: archive.events()?,
-                quotas: archive.quotas()?,
+                events: indexed.events,
+                quotas: indexed.quotas,
             };
         } else {
             self.data = demo::dataset(now);
@@ -385,7 +386,9 @@ pub fn run(args: Args, env: Env) -> Result<()> {
         runtime.providers.wait();
     }
     if args.doctor {
-        println!("{}", runtime.doctor(&view).join("\n"));
+        for line in runtime.doctor(&view) {
+            println!("{}", crate::render::clean(&line));
+        }
         return Ok(());
     }
     if interactive {

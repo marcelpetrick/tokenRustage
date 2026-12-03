@@ -27,6 +27,13 @@ pub(crate) fn private_directory(path: &Path) -> std::io::Result<()> {
     directory.recursive(true).create(path)
 }
 
+pub(crate) struct ArchiveState {
+    pub accounts: Vec<Account>,
+    pub events: Vec<Event>,
+    pub quotas: Vec<Quota>,
+    pub copies: Vec<(String, String, u64)>,
+}
+
 impl Archive {
     pub fn open(path: Option<&Path>) -> Result<Self> {
         let open = || -> Result<Connection> {
@@ -101,6 +108,19 @@ impl Archive {
             validate_version(&tx, &raw)?;
         }
         Ok(tx)
+    }
+
+    pub(crate) fn read_state(&self) -> Result<ArchiveState> {
+        // The first SELECT establishes the snapshot for all four reads.
+        let read = self.connection.unchecked_transaction()?;
+        let state = ArchiveState {
+            accounts: self.accounts()?,
+            events: self.events()?,
+            quotas: self.quotas()?,
+            copies: self.copies()?,
+        };
+        read.commit()?;
+        Ok(state)
     }
 
     pub fn events(&self) -> Result<Vec<Event>> {

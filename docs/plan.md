@@ -23,3 +23,13 @@ clean Python 3.14 environment. The mutation gate is opt-in in the reference.
 | Editable shared history | Open a Python-written SQLite archive in Rust, append a transcript, then reopen in Python through the same replay | Both binaries saw the same totals before and after the edit. The test also opens a Rust-created archive in Python. |
 | Archival and input errors | Rust integration fixtures with malformed lines, partial writes and a schema-1 archive | Verified preserved history, incremental offsets, schema migration and rejection of newer archive versions. |
 | UI and navigation | [Pinned Python screenshot](../media/upstream-v0.15.0.png) at 160×46, midnight theme, DejaVu Sans Mono, Europe/Berlin, redacted demo data | [Rust screenshot](../media/dashboard.png) under the same settings. Unix pseudo-terminal replay covers keys, resize, reset and CSV. |
+
+## Completion checks
+
+| Request | Evidence |
+| --- | --- |
+| Rust rewrite and usage contract | The original executable name and flags, native CLI and terminal dashboard, original TOML and preference formats, source attribution, pricing, alerts and retained SQLite history. The reference replay checks ordinary paths and the archive exchange. |
+| Local and hosted verification | `localPipeline.sh` gates formatting, lint, type checks, coverage, fixture integration, real-terminal interaction, release build, installed package and Docker smoke. CI runs that gate and replays the pinned upstream separately. |
+| Distribution | The Docker workflow tests and publishes native Linux AMD64 and ARM64 images. The release workflow checks Linux, Windows and macOS packages and generates checksums and SBOMs. |
+| Licensing and documentation | GPL-3.0-or-later license and SPDX headers, installation, usage, scripts, screenshots, benchmarks and migration notes. |
+| Original vision file | Pending. `visions.md` is absent from the rewrite and pinned reference checkout. This checklist follows the supplied migration guide and reference, with platform limits recorded in [validation](validation.md). |

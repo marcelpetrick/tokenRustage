@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.7
+
+Read archived accounts, quotas, usage and copy counts from one database
+snapshot. Distinguish session IDs that share an eight-character prefix and
+sanitize diagnostic terminal output.
+
 ## 0.4.6
 
 Add native package checks, release archives, checksums and software bills of

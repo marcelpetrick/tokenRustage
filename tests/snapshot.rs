@@ -189,3 +189,55 @@ fn buckets_and_heatmaps_follow_local_days_across_dst_transitions() {
         assert_eq!(report.heatmap[6].into_iter().sum::<u64>(), 2);
     }
 }
+
+#[test]
+fn shared_session_prefixes_never_merge_requests_from_distinct_sessions() {
+    use jiff::tz::TimeZone;
+    use tokenrustage::snapshot::Dataset;
+    let now = 1_798_900_000.0;
+    let fixture = demo::dataset(now).events.remove(0);
+    let events = [
+        "12345678-first",
+        "12345678-second",
+        "unshared-session",
+        "",
+        "-",
+    ]
+    .into_iter()
+    .map(|id| Event {
+        ts: now,
+        session: id.into(),
+        project: "fixture".into(),
+        ..fixture.clone()
+    })
+    .collect();
+    let data = Dataset {
+        accounts: vec![],
+        events,
+        quotas: vec![],
+    };
+    let view = View {
+        group: Group::Session,
+        detail: Group::Session,
+        ..View::default()
+    };
+    let rpt = data.snapshot(
+        &view,
+        now,
+        &TimeZone::UTC,
+        None,
+        &Pricing::default(),
+        &Alerts::default(),
+    );
+    let keys = &rpt.buckets[rpt.selected].groups;
+    for name in [
+        "fixture · 12345678-first",
+        "fixture · 12345678-second",
+        "fixture · unshared",
+        "fixture · (no session)",
+        "fixture · -",
+    ] {
+        assert!(keys.contains_key(name), "{name}");
+    }
+    assert_eq!(rpt.breakdown.len(), 5);
+}

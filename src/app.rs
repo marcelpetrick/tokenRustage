@@ -1,0 +1,405 @@
+// SPDX-FileCopyrightText: 2026 Marcel Petrick
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+use chrono::Utc;
+use chrono_tz::Tz;
+use clap::{ArgAction, Parser, ValueEnum};
+
+use crate::archive::Archive;
+use crate::demo;
+use crate::discovery::{Config, Discovery, Env, Paths, discover, display_path, load_config};
+use crate::ingest::{Scan, scan};
+use crate::pricing::Pricing;
+use crate::snapshot::{Dataset, Group, Metric, Period, Theme, View, compact, iso, mask};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+enum Color {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "tokenusage2",
+    version,
+    about = "Local token usage of Claude Code, Codex CLI and OpenCode"
+)]
+#[command(group(clap::ArgGroup::new("mode").args(["once", "json", "csv", "doctor"])))]
+pub struct Args {
+    #[arg(long, help = "Print one dashboard frame")]
+    once: bool,
+    #[arg(long, help = "Print a JSON snapshot")]
+    json: bool,
+    #[arg(long, help = "Print the full timeline as CSV")]
+    csv: bool,
+    #[arg(long, help = "Show discovered accounts and sources")]
+    doctor: bool,
+    #[arg(long, help = "Use synthetic data")]
+    demo: bool,
+    #[arg(long, value_enum)]
+    period: Option<Period>,
+    #[arg(long, value_enum)]
+    group: Option<Group>,
+    #[arg(long, value_enum)]
+    breakdown: Option<Group>,
+    #[arg(long, value_enum)]
+    metric: Option<Metric>,
+    #[arg(long, help = "Filter by account label or id")]
+    account: Option<String>,
+    #[arg(long, value_enum)]
+    theme: Option<Theme>,
+    #[arg(long, help = "Refresh interval in seconds")]
+    interval: Option<f64>,
+    #[arg(long, help = "Override the archive database path")]
+    archive: Option<PathBuf>,
+    #[arg(long, help = "Keep the archive in memory")]
+    no_archive: bool,
+    #[arg(long, help = "Override the TOML configuration path")]
+    config: Option<PathBuf>,
+    #[arg(long, help = "Override the directory searched for agent homes")]
+    home: Option<PathBuf>,
+    #[arg(long, help = "IANA timezone for bucket boundaries")]
+    tz: Option<String>,
+    #[arg(long, help = "Frame width for --once")]
+    width: Option<u16>,
+    #[arg(long, help = "Frame height for --once")]
+    height: Option<u16>,
+    #[arg(long, value_enum, default_value_t)]
+    color: Color,
+    #[arg(long, overrides_with = "no_redact", action = ArgAction::SetTrue)]
+    redact: bool,
+    #[arg(long, overrides_with = "redact", action = ArgAction::SetTrue)]
+    no_redact: bool,
+    #[arg(
+        long,
+        conflicts_with = "no_provider_status",
+        help = "Enable public provider status polling"
+    )]
+    provider_status: bool,
+    #[arg(long, help = "Disable configured provider status polling")]
+    no_provider_status: bool,
+}
+
+impl std::fmt::Debug for Color {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.to_possible_value().unwrap().get_name())
+    }
+}
+
+pub struct Runtime {
+    pub paths: Paths,
+    pub config: Config,
+    pub pricing: Pricing,
+    pub data: Dataset,
+    pub found: Discovery,
+    pub report: Scan,
+    pub archive_path: Option<PathBuf>,
+    pub provider_enabled: bool,
+    pub duplicates: Vec<(String, String, u64)>,
+    env: Env,
+    archive: Option<Archive>,
+}
+
+impl Runtime {
+    fn load(args: &Args, env: Env, now: f64) -> Result<Self> {
+        let home = args
+            .home
+            .clone()
+            .or_else(|| {
+                env.get("HOME")
+                    .or_else(|| env.get("USERPROFILE"))
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| ".".into());
+        let paths = Paths::new(home, &env);
+        let config = if args.demo {
+            Config::default()
+        } else {
+            load_config(args.config.as_deref(), &paths)?
+        };
+        let pricing = Pricing::from_config(&config)?;
+        let archive_path = (!args.demo && !args.no_archive).then(|| {
+            args.archive
+                .clone()
+                .unwrap_or_else(|| paths.data.join("tokenusage2/archive.sqlite"))
+        });
+        let archive = if args.demo {
+            None
+        } else {
+            Some(Archive::open(archive_path.as_deref())?)
+        };
+        let provider_enabled =
+            !args.no_provider_status && (args.provider_status || config.provider_status.enabled);
+        let mut runtime = Self {
+            paths,
+            config,
+            pricing,
+            found: Discovery::default(),
+            report: Scan::default(),
+            data: Dataset {
+                accounts: vec![],
+                events: vec![],
+                quotas: vec![],
+            },
+            archive_path,
+            duplicates: vec![],
+            provider_enabled,
+            env,
+            archive,
+        };
+        runtime.refresh(now)?;
+        Ok(runtime)
+    }
+
+    pub fn refresh(&mut self, now: f64) -> Result<()> {
+        if let Some(archive) = &mut self.archive {
+            self.found = discover(&self.paths, &self.env, &self.config, Path::new("/proc"));
+            self.report = scan(archive, &self.found.accounts, &self.paths, now)?;
+            self.duplicates = archive.copies()?;
+            let mut accounts = self.found.accounts.clone();
+            for record in archive.accounts()? {
+                if !accounts.iter().any(|a| a.id == record.id) {
+                    accounts.push(record);
+                }
+            }
+            self.data = Dataset {
+                accounts,
+                events: archive.events()?,
+                quotas: archive.quotas()?,
+            };
+        } else {
+            self.data = demo::dataset(now);
+        }
+        Ok(())
+    }
+
+    pub fn mode(&self) -> &'static str {
+        if self.archive.is_none() {
+            "DEMO"
+        } else {
+            "LIVE"
+        }
+    }
+
+    pub fn doctor(&self, view: &View) -> Vec<String> {
+        let where_ = self.archive_path.as_ref().map_or_else(
+            || "in memory".into(),
+            |path| display_path(path, &self.paths.home),
+        );
+        let mut lines = vec![
+            "tokenUsage2 sources & reconciliation".into(),
+            format!("Mode: {}  Archive: {where_}", self.mode()),
+            format!(
+                "{} account(s), {} usage record(s), {} source file(s)",
+                self.data.accounts.len(),
+                self.data.events.len(),
+                self.report.files_seen
+            ),
+        ];
+        if self.provider_enabled {
+            lines.push("Provider status enabled".into());
+        }
+        for account in &self.data.accounts {
+            let identity = account.identity.as_deref().map_or_else(
+                || "—".into(),
+                |id| if view.redact { mask(id) } else { id.into() },
+            );
+            let count = self
+                .data
+                .events
+                .iter()
+                .filter(|e| e.account == account.id)
+                .count();
+            lines.push(format!(
+                "{} [{}] {} · {} · {identity} · {count} records",
+                account.label,
+                account.tool.name(),
+                display_path(&account.home, &self.paths.home),
+                account.origin
+            ));
+            for quota in self.data.quotas.iter().filter(|q| q.account == account.id) {
+                lines.push(format!(
+                    "  {} quota from {} · observed {}",
+                    quota.window,
+                    quota.source,
+                    iso(Some(quota.observed_at), chrono_tz::UTC)
+                        .unwrap_or_else(|| "unknown".into())
+                ));
+            }
+            for (_, owner, copied) in self
+                .duplicates
+                .iter()
+                .filter(|(id, _, _)| id == &account.id)
+            {
+                lines.push(format!("  {copied} copied records counted under {owner}"));
+            }
+        }
+        lines.extend(
+            self.found
+                .notes
+                .iter()
+                .chain(&self.report.problems)
+                .cloned(),
+        );
+        if self.report.errors > 0 {
+            lines.push(format!("{} malformed records skipped", self.report.errors));
+        }
+        lines
+    }
+}
+
+pub fn now() -> f64 {
+    let now = Utc::now();
+    now.timestamp() as f64 + f64::from(now.timestamp_subsec_nanos()) / 1e9
+}
+
+fn timezone(explicit: Option<&str>, env: &Env) -> Result<Tz> {
+    if let Some(name) = explicit {
+        return name
+            .parse()
+            .map_err(|_| anyhow::anyhow!("unknown time zone: {name}"));
+    }
+    let from_env = env
+        .get("TZ")
+        .map(|name| name.trim_start_matches(':'))
+        .and_then(|name| {
+            name.parse().ok().or_else(|| {
+                name.split_once("zoneinfo/")
+                    .and_then(|(_, zone)| zone.parse().ok())
+            })
+        });
+    Ok(from_env
+        .or_else(|| iana_time_zone::get_timezone().ok()?.parse().ok())
+        .unwrap_or(chrono_tz::UTC))
+}
+
+fn view(args: &Args, env: &Env) -> View {
+    View {
+        period: args.period.unwrap_or_default(),
+        group: args.group.unwrap_or_default(),
+        detail: args.breakdown.unwrap_or(Group::Model),
+        metric: args.metric.unwrap_or_default(),
+        theme: args
+            .theme
+            .unwrap_or(if env.get("NO_COLOR").is_some_and(|s| !s.is_empty()) {
+                Theme::Plain
+            } else {
+                Theme::Default
+            }),
+        redact: args.redact,
+        interval: args.interval.unwrap_or(2.0),
+        ..View::default()
+    }
+}
+
+pub fn run(args: Args, env: Env) -> Result<()> {
+    let tz = timezone(args.tz.as_deref(), &env)?;
+    if args.interval.is_some_and(|n| !n.is_finite() || n <= 0.0) {
+        bail!("--interval must be a finite positive number");
+    }
+    if args.width == Some(0) || args.height == Some(0) {
+        bail!("--width and --height must be positive");
+    }
+    let mut view = view(&args, &env);
+    let time = now();
+    let runtime = Runtime::load(&args, env, time)?;
+    if let Some(wanted) = &args.account {
+        let Some(account) = runtime
+            .data
+            .accounts
+            .iter()
+            .find(|a| &a.id == wanted || &a.label == wanted)
+        else {
+            let known = runtime
+                .data
+                .accounts
+                .iter()
+                .map(|a| a.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!(
+                "unknown account {wanted:?} (known: {})",
+                if known.is_empty() { "none" } else { &known }
+            );
+        };
+        view.account = Some(account.id.clone());
+    }
+    if args.doctor {
+        println!("{}", runtime.doctor(&view).join("\n"));
+        return Ok(());
+    }
+    if !args.once && !args.json && !args.csv {
+        bail!("the live dashboard needs a terminal; use --once, --json, --csv or --doctor");
+    }
+    let width = args.width.unwrap_or(160);
+    let bucket_width = args.once.then(|| usize::from(width).saturating_sub(12) / 5);
+    let snapshot = runtime.data.snapshot(
+        &view,
+        time,
+        tz,
+        bucket_width,
+        &runtime.pricing,
+        &runtime.config.alerts,
+    );
+    let mut stdout = io::stdout().lock();
+    if args.csv {
+        snapshot.write_csv(&view, stdout, false)?;
+    } else if args.json {
+        serde_json::to_writer_pretty(&mut stdout, &snapshot.json(&view, &[]))?;
+        writeln!(stdout)?;
+    } else {
+        let color = view.theme != Theme::Plain
+            && (args.color == Color::Always || (args.color == Color::Auto && stdout.is_terminal()));
+        let style = if color { "\x1b[1;38;5;45m" } else { "" };
+        let reset = if color { "\x1b[0m" } else { "" };
+        let mut lines = vec![
+            format!(
+                "{style}tokenUsage2{reset} · {} · {}/min incl cache · {}/min fresh · 5m avg",
+                runtime.mode(),
+                compact(snapshot.rate.total as f64 / 5.0),
+                compact(snapshot.rate.fresh() as f64 / 5.0)
+            ),
+            format!(
+                "Today {}   Week {}   Month {}   All {}",
+                compact(snapshot.totals.today.value(view.metric)),
+                compact(snapshot.totals.week.value(view.metric)),
+                compact(snapshot.totals.month.value(view.metric)),
+                compact(snapshot.totals.all.value(view.metric))
+            ),
+        ];
+        for row in &snapshot.accounts {
+            lines.push(format!(
+                "{} · {}",
+                row.account.label,
+                compact(row.totals.all.value(view.metric))
+            ));
+        }
+        lines.push(format!(
+            "Timeline · {} · {} · {}",
+            view.period.name(),
+            view.group.name(),
+            view.metric.name()
+        ));
+        for b in &snapshot.buckets {
+            lines.push(format!(
+                "{}  {:>10}  cache {:.0}%",
+                b.label,
+                compact(b.total.value(view.metric)),
+                100.0 * b.cache_share
+            ));
+        }
+        for line in lines
+            .into_iter()
+            .take(usize::from(args.height.unwrap_or(48)))
+        {
+            writeln!(stdout, "{line}")?;
+        }
+    }
+    Ok(())
+}

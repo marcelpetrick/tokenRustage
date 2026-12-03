@@ -1,0 +1,58 @@
+# Changelog
+
+## 0.4.6
+
+Add native package checks, release archives, checksums and software bills of
+materials. Record a repeatable comparison with Python v0.15.0.
+
+## 0.4.5
+
+Migrate calendar arithmetic and time-zone handling to Jiff. Verify repeated
+and skipped hours on daylight-saving transition days.
+
+## 0.4.4
+
+Protect unrelated SQLite databases, reconcile older account paths and tolerate
+transcripts that change during indexing.
+
+## 0.4.3
+
+Resolve Claude backend hints, count active agent sessions and group nested
+working directories by Git worktree.
+
+## 0.4.2
+
+Build non-root Linux AMD64 and ARM64 images and publish successful builds to
+GitHub Container Registry.
+
+## 0.4.1
+
+Add opt-in public provider status and reconciliation against Codex native
+thread counts and Claude retained totals.
+
+## 0.4.0
+
+Ship the color terminal dashboard with preferences, keyboard navigation,
+quota bars, timeline, breakdown, live feed, heatmap and CSV exports.
+
+## 0.3.0
+
+Expose normalized usage through the original executable name and command-line
+options. Include JSON, CSV, diagnostics and standard-rate pricing.
+
+## 0.2.0
+
+Preserve legacy SQLite history and add incremental ingestion with deduplication
+and retained Claude daily totals.
+
+## 0.1.1
+
+Discover local installations and read the original TOML configuration.
+
+## 0.1.0
+
+Normalize Claude Code, Codex CLI and OpenCode usage records.
+
+## 0.0.1
+
+Set up Cargo, the GPL license and the shared local pipeline and CI checks.

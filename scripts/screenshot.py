@@ -19,14 +19,18 @@ HEIGHT = 46
 
 def color(code):
     if code < 16:
-        return ("#000 #800 #080 #880 #008 #808 #088 #ccc "
-                "#888 #f00 #0f0 #ff0 #00f #f0f #0ff #fff").split()[code]
+        return (
+            "#000 #800 #080 #880 #008 #808 #088 #ccc "
+            "#888 #f00 #0f0 #ff0 #00f #f0f #0ff #fff"
+        ).split()[code]
     if code < 232:
         cube = (0, 95, 135, 175, 215, 255)
         index = code - 16
-        return "#{:02x}{:02x}{:02x}".format(cube[index // 36], cube[index // 6 % 6], cube[index % 6])
+        return (
+            f"#{cube[index // 36]:02x}{cube[index // 6 % 6]:02x}{cube[index % 6]:02x}"
+        )
     grey = 8 + (code - 232) * 10
-    return "#{:02x}{:02x}{:02x}".format(grey, grey, grey)
+    return f"#{grey:02x}{grey:02x}{grey:02x}"
 
 
 def ansi_html(frame):
@@ -40,7 +44,7 @@ def ansi_html(frame):
 
     for match in SGR.finditer(frame):
         if match.start() > position:
-            emit(frame[position:match.start()])
+            emit(frame[position : match.start()])
         codes = list(map(int, filter(None, match[1].split(";")))) or [0]
         index = 0
         while index < len(codes):
@@ -51,8 +55,12 @@ def ansi_html(frame):
                 styles["font-weight"] = "bold"
             elif command == 39:
                 styles.pop("color", None)
-            elif command in (38, 48) and index + 2 < len(codes) and codes[index + 1] == 5:
-                styles["color" if command == 38 else "background"] = color(codes[index + 2])
+            elif (
+                command in (38, 48) and index + 2 < len(codes) and codes[index + 1] == 5
+            ):
+                styles["color" if command == 38 else "background"] = color(
+                    codes[index + 2]
+                )
                 index += 2
             index += 1
         position = match.end()
@@ -65,25 +73,51 @@ def capture(binary, output):
     if browser is None:
         raise SystemExit("Install Chromium or Chrome to capture screenshots")
     frame = subprocess.check_output(
-        [str(binary.resolve()), "--demo", "--once", "--redact", "--theme", "midnight",
-         "--width", str(WIDTH), "--height", str(HEIGHT), "--tz", "Europe/Berlin",
-         "--color", "always"], text=True
+        [
+            str(binary.resolve()),
+            "--demo",
+            "--once",
+            "--redact",
+            "--theme",
+            "midnight",
+            "--width",
+            str(WIDTH),
+            "--height",
+            str(HEIGHT),
+            "--tz",
+            "Europe/Berlin",
+            "--color",
+            "always",
+        ],
+        text=True,
     )
-    document = ("<!doctype html><meta charset=utf-8>"
-                "<style>html,body{margin:0;background:#121212;color:#d0d0d0}"
-                "pre{margin:16px;font:14px/17px 'DejaVu Sans Mono',monospace}</style>"
-                f"<pre>{ansi_html(frame)}</pre>")
+    document = (
+        "<!doctype html><meta charset=utf-8>"
+        "<style>html,body{margin:0;background:#121212;color:#d0d0d0}"
+        "pre{margin:16px;font:14px/17px 'DejaVu Sans Mono',monospace}</style>"
+        f"<pre>{ansi_html(frame)}</pre>"
+    )
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "frame.html"
         path.write_text(document, encoding="utf-8")
         subprocess.run(
-            [browser, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-             "--disable-background-networking", "--log-level=3",
-             f"--window-size={WIDTH * 843 // 100 + 32},{HEIGHT * 17 + 32}",
-             f"--user-data-dir={scratch}/chromium", f"--screenshot={output}", path.as_uri()],
-            check=True, stdout=subprocess.DEVNULL
+            [
+                browser,
+                "--headless",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--disable-background-networking",
+                "--log-level=3",
+                f"--window-size={WIDTH * 843 // 100 + 32},{HEIGHT * 17 + 32}",
+                f"--user-data-dir={scratch}/chromium",
+                f"--screenshot={output}",
+                path.as_uri(),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
         )
 
 

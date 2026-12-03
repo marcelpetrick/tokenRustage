@@ -39,23 +39,50 @@ def expect(terminal, label, timeout=5.0):
 def exercise(binary, home):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 150, 0, 0))
-    command = [binary, "--demo", "--home", str(home), "--theme", "plain", "--interval", "0.5"]
-    env = {**os.environ, "TERM": "xterm-256color",
-           "XDG_DATA_HOME": str(home / "data"), "XDG_STATE_HOME": str(home / "state")}
+    command = [
+        binary,
+        "--demo",
+        "--home",
+        str(home),
+        "--theme",
+        "plain",
+        "--interval",
+        "0.5",
+    ]
+    env = {
+        **os.environ,
+        "TERM": "xterm-256color",
+        "XDG_DATA_HOME": str(home / "data"),
+        "XDG_STATE_HOME": str(home / "state"),
+    }
     child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, env=env)
     try:
         os.close(slave)
         expect(master, "Live feed")
         for keys, label in [
-            (b"?", "Keyboard help"), (b"\x1b", "Live feed"),
-            (b"s", "sources & reconciliation"), (b"i", "Marcel Petrick"),
-            (b"i", "Live feed"), (b"w", "Timeline · week"), (b"m", "Timeline · month"),
-            (b"d", "Timeline · day"), (b"g", "day · tool"), (b"b", "by project"),
-            (b"v", "tool · fresh"), (b"h", "Heatmap"), (b" ", "paused"),
-            (b"r", "Rescanned"), (b"e", "CSV exported"), (b"e", "CSV exported"),
-            (b"a", "Esc overlays"), (b"x", "…@e….test"),
-            (b"t", "◆ tokenUsage2"), (b"p", "Esc overlays"),
-            (b"+", "paused"), (b"-", "paused"), (b"R", "Factory view restored"),
+            (b"?", "Keyboard help"),
+            (b"\x1b", "Live feed"),
+            (b"s", "sources & reconciliation"),
+            (b"i", "Marcel Petrick"),
+            (b"i", "Live feed"),
+            (b"w", "Timeline · week"),
+            (b"m", "Timeline · month"),
+            (b"d", "Timeline · day"),
+            (b"g", "day · tool"),
+            (b"b", "by project"),
+            (b"v", "tool · fresh"),
+            (b"h", "Heatmap"),
+            (b" ", "paused"),
+            (b"r", "Rescanned"),
+            (b"e", "CSV exported"),
+            (b"e", "CSV exported"),
+            (b"a", "Esc overlays"),
+            (b"x", "…@e….test"),
+            (b"t", "◆ tokenUsage2"),
+            (b"p", "Esc overlays"),
+            (b"+", "paused"),
+            (b"-", "paused"),
+            (b"R", "Factory view restored"),
         ]:
             os.write(master, keys)
             expect(master, label)

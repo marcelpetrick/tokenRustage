@@ -1,0 +1,274 @@
+{
+  "schema_version": 1,
+  "workload": {
+    "files": 64,
+    "events": 32768,
+    "bytes": 17403136,
+    "fixture_sha256": "20fc052ad305b283703b407efaf788256ed06a20df307b31d7ab97d6239b158a",
+    "expected_tokens": 17924096
+  },
+  "command": "<binary> --json --tz UTC --home <fixture-dir> --archive <archive>",
+  "environment": {
+    "kernel": "7.3.4-3-MANJARO",
+    "architecture": "x86_64",
+    "cpu": "12th Gen Intel(R) Core(TM) i9-12900H",
+    "logical_cpus": 20,
+    "clock": "perf_counter",
+    "peak_rss": "GNU time maximum resident set size"
+  },
+  "builds": {
+    "python": {
+      "revision": "72dce38282b5a95c11226749b7041fe01aeb8911",
+      "uncommitted_code_changes": false,
+      "version": "tokenusage2 0.15.0",
+      "source_lines": {
+        "production": 7116,
+        "tests": 6161,
+        "generated": 0,
+        "vendored": 0
+      },
+      "wheel_bytes": 113619,
+      "interpreter_version": "Python 3.14.10"
+    },
+    "rust": {
+      "revision": "334d279eb635b98757151e528ec5d5bf04dff43d",
+      "uncommitted_code_changes": false,
+      "version": "tokenusage2 0.4.3",
+      "source_lines": {
+        "production": 5473,
+        "tests": 1378,
+        "generated": 0,
+        "vendored": 0
+      },
+      "release_binary_bytes": 13150560,
+      "toolchain_version": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+    }
+  },
+  "repetitions": 7,
+  "results": {
+    "python": {
+      "cold": [
+        {
+          "seconds": 0.48163810200003354,
+          "peak_rss_kib": 52120,
+          "events_per_second": 68034.48453087235
+        },
+        {
+          "seconds": 0.4521962300004816,
+          "peak_rss_kib": 51884,
+          "events_per_second": 72464.11585511251
+        },
+        {
+          "seconds": 0.4579571249996661,
+          "peak_rss_kib": 51628,
+          "events_per_second": 71552.54981571449
+        },
+        {
+          "seconds": 1.1460125700004937,
+          "peak_rss_kib": 51636,
+          "events_per_second": 28593.054611945383
+        },
+        {
+          "seconds": 1.363336098000218,
+          "peak_rss_kib": 52268,
+          "events_per_second": 24035.15908371023
+        },
+        {
+          "seconds": 1.1785043629997745,
+          "peak_rss_kib": 52068,
+          "events_per_second": 27804.73371909466
+        },
+        {
+          "seconds": 1.3601276620001954,
+          "peak_rss_kib": 52352,
+          "events_per_second": 24091.8561657746
+        }
+      ],
+      "warm": [
+        {
+          "seconds": 0.2443319550002343,
+          "peak_rss_kib": 55648,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.22971856799995294,
+          "peak_rss_kib": 56196,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.23390753300009237,
+          "peak_rss_kib": 55936,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.5328808179992848,
+          "peak_rss_kib": 55936,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.5688371440000992,
+          "peak_rss_kib": 56288,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.6147031299997252,
+          "peak_rss_kib": 56092,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.5435767029994167,
+          "peak_rss_kib": 56444,
+          "events_per_second": null
+        }
+      ]
+    },
+    "rust": {
+      "cold": [
+        {
+          "seconds": 0.18113434499991854,
+          "peak_rss_kib": 26956,
+          "events_per_second": 180904.39999114876
+        },
+        {
+          "seconds": 0.18900064100034797,
+          "peak_rss_kib": 26748,
+          "events_per_second": 173375.0733678182
+        },
+        {
+          "seconds": 0.18345290099932754,
+          "peak_rss_kib": 27208,
+          "events_per_second": 178618.0530343323
+        },
+        {
+          "seconds": 0.18250490999980684,
+          "peak_rss_kib": 27048,
+          "events_per_second": 179545.85441035355
+        },
+        {
+          "seconds": 0.4017111439998189,
+          "peak_rss_kib": 27152,
+          "events_per_second": 81571.05046609006
+        },
+        {
+          "seconds": 0.40001980699980777,
+          "peak_rss_kib": 26988,
+          "events_per_second": 81915.94372729585
+        },
+        {
+          "seconds": 0.3833121919997211,
+          "peak_rss_kib": 27240,
+          "events_per_second": 85486.45381992921
+        }
+      ],
+      "warm": [
+        {
+          "seconds": 0.05513180799971451,
+          "peak_rss_kib": 26584,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.05944602300041879,
+          "peak_rss_kib": 26384,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.045798924999871815,
+          "peak_rss_kib": 26564,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.05050358599964966,
+          "peak_rss_kib": 26672,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.09965560699947673,
+          "peak_rss_kib": 27052,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.12388791400007904,
+          "peak_rss_kib": 26392,
+          "events_per_second": null
+        },
+        {
+          "seconds": 0.103024015000301,
+          "peak_rss_kib": 26744,
+          "events_per_second": null
+        }
+      ]
+    }
+  },
+  "summaries": {
+    "python": {
+      "cold": {
+        "seconds": {
+          "median": 1.1460125700004937,
+          "min": 0.4521962300004816,
+          "max": 1.363336098000218
+        },
+        "peak_rss_kib": {
+          "median": 52068,
+          "min": 51628,
+          "max": 52352
+        },
+        "events_per_second": {
+          "median": 28593.054611945383,
+          "min": 24035.15908371023,
+          "max": 72464.11585511251
+        }
+      },
+      "warm": {
+        "seconds": {
+          "median": 0.5328808179992848,
+          "min": 0.22971856799995294,
+          "max": 0.6147031299997252
+        },
+        "peak_rss_kib": {
+          "median": 56092,
+          "min": 55648,
+          "max": 56444
+        }
+      }
+    },
+    "rust": {
+      "cold": {
+        "seconds": {
+          "median": 0.18900064100034797,
+          "min": 0.18113434499991854,
+          "max": 0.4017111439998189
+        },
+        "peak_rss_kib": {
+          "median": 27048,
+          "min": 26748,
+          "max": 27240
+        },
+        "events_per_second": {
+          "median": 173375.0733678182,
+          "min": 81571.05046609006,
+          "max": 180904.39999114876
+        }
+      },
+      "warm": {
+        "seconds": {
+          "median": 0.05944602300041879,
+          "min": 0.045798924999871815,
+          "max": 0.12388791400007904
+        },
+        "peak_rss_kib": {
+          "median": 26584,
+          "min": 26384,
+          "max": 27052
+        }
+      }
+    }
+  },
+  "effort": {
+    "human_hours": null,
+    "agent_runtime": null,
+    "model": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "cached_tokens": null
+  }
+}

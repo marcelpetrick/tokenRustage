@@ -6,11 +6,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 find . -path './.git' -prune -o -path './target' -prune -o \
     -type f -name '*.sh' -print0 | xargs -0 shellcheck
+ruff check --select E4,E7,E9,F,I,UP scripts
+ruff format --check scripts
 cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 cargo llvm-cov --locked --all-targets --fail-under-lines 95
 cargo build --locked --release
 scripts/smoke.sh target/release/tokenusage2
-git diff --check
+package_dir=$(mktemp -d)
+trap 'rm -rf -- "$package_dir"' EXIT
+python3 scripts/package.py target/release/tokenusage2 "$package_dir"
 scripts/docker-check.sh
+git diff --check

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 Marcel Petrick
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Release packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --deny warnings
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x86_64
+            binary: target/release/tokenusage2
+          - runner: ubuntu-24.04-arm
+            target: linux-aarch64
+            binary: target/release/tokenusage2
+          - runner: macos-15
+            target: macos-aarch64
+            binary: target/release/tokenusage2
+          - runner: windows-2022
+            target: windows-x86_64
+            binary: target/release/tokenusage2.exe
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --all-targets
+      - run: cargo +1.100.1 build --locked --release
+      - name: Validate tag and package a native build
+        shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          version=$(scripts/version.sh)
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "Git tag and Cargo version differ" >&2
+              exit 1
+          fi
+          python scripts/package.py "$BINARY" dist
+      - name: Create the package SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: dist
+          format: spdx-json
+          output-file: dist/${{ matrix.target }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+            dist/*.verification.txt
+            dist/*.spdx.json
+          if-no-files-found: error
+  publish:
+    needs: [audit, package]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd artifacts && sha256sum --check ./*.sha256)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file CHANGELOG.md artifacts/*

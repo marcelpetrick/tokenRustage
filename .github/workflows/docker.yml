@@ -26,11 +26,19 @@ jobs:
       TOKENRUSTAGE_REVISION: ${{ github.event.workflow_run.head_sha }}
       IMAGE: ghcr.io/marcelpetrick/tokenrustage:sha-${{ github.event.workflow_run.head_sha }}-${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - run: scripts/docker-check.sh "$IMAGE"
+      - name: Generate the image SBOM
+        if: hashFiles('.syft.yaml') != ''
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}
+          config: .syft.yaml
+          artifact-name: image-${{ matrix.arch }}.spdx.json
+          upload-release-assets: false
       - name: Push the tested platform image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,7 +55,7 @@ jobs:
       COMMIT: ${{ github.event.workflow_run.head_sha }}
       REPOSITORY: ghcr.io/marcelpetrick/tokenrustage
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
       - name: Publish the tested multi-platform index

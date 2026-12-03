@@ -239,5 +239,6 @@ fn shared_session_prefixes_never_merge_requests_from_distinct_sessions() {
     ] {
         assert!(keys.contains_key(name), "{name}");
     }
+    assert!(rpt.breakdown.iter().all(|row| row.extra.contains('→')));
     assert_eq!(rpt.breakdown.len(), 5);
 }

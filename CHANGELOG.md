@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9
+
+Verify session breakdowns with a fixed clock, including when a demo run begins
+at local midnight and its current day has no requests yet.
+
 ## 0.4.8
 
 Close the package replay's SQLite handle before cleaning up its temporary

@@ -77,12 +77,8 @@ fn exercises_modes_and_arguments() {
     assert_eq!(data["accounts"].as_array().unwrap().len(), 1);
     assert_eq!(data["rate"]["window_seconds"], 300);
     assert!(data["totals"]["all"]["total"].as_u64().unwrap() > 0);
-    assert!(
-        data["breakdown"]["rows"][0]["extra"]
-            .as_str()
-            .unwrap()
-            .contains('→')
-    );
+    assert_eq!(data["breakdown"]["by"], "session");
+    assert!(data["breakdown"]["rows"].is_array());
     let csv = output(&[
         "--demo", "--csv", "--period", "month", "--group", "project", "--metric", "cost",
     ]);

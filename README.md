@@ -1,6 +1,9 @@
 # tokenRustage
 
 [![Local Pipeline](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml/badge.svg?branch=main)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml)
+[![Docker image](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml)
+[![Rust](https://img.shields.io/badge/Rust-2024-000000.svg)](Cargo.toml)
+[![Line coverage gate](https://img.shields.io/badge/coverage%20gate-95%25-brightgreen.svg)](localPipeline.sh)
 [![License: GPL v3 or later](https://img.shields.io/badge/license-GPLv3%20or%20later-blue.svg)](LICENSE)
 
 Rust rewrite of the [tokenUsage2](https://github.com/marcelpetrick/tokenUsage2) terminal dashboard. The executable retains the original name, `tokenusage2`.
@@ -60,3 +63,39 @@ Use `--no-provider-status` to disable configured polling.
 `--doctor` shows the sources of retained Claude totals, including the scale
 measured from overlapping transcript days. It compares Codex with the native
 `threads.tokens_used` counter on shared threads after their latest compaction.
+
+## Docker
+
+The [Docker workflow](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml)
+builds and smoke-tests Linux AMD64 and ARM64 images before publishing them to
+`ghcr.io/marcelpetrick/tokenrustage`. It publishes the Cargo version and commit
+SHA and advances `latest` for the current passing `main`.
+
+```sh
+docker run --rm -it --network none ghcr.io/marcelpetrick/tokenrustage:latest --demo
+```
+
+The example below reads a host Claude home with its original permissions and
+persists the dashboard archive in a separate directory. Add equivalent read-only
+mounts for `/home/usage/.codex` or `/home/usage/.local/share/opencode` to read
+those histories. Set `--config` to a mounted TOML file for additional homes.
+
+```sh
+mkdir -p "$PWD/tokenusage2-data"
+docker run --rm -it --network none --read-only --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$HOME/.claude,dst=/home/usage/.claude,readonly" \
+  --mount "type=bind,src=$PWD/tokenusage2-data,dst=/data" \
+  ghcr.io/marcelpetrick/tokenrustage:latest --archive /data/archive.sqlite
+```
+
+For persistent exports and preferences, mount a writable directory and set
+`XDG_DATA_HOME` and `XDG_STATE_HOME` inside the container. If you also use
+OpenCode with a different `XDG_DATA_HOME`, point `discovery.opencode_dbs` at
+its mounted database.
+
+The full local pipeline now requires a running Docker engine and includes a
+container smoke test. `scripts/docker-check.sh [image] [--existing]` builds
+and verifies the requested image by default, or checks an existing local image
+with `--existing`. It checks version and image metadata, ingests a fixture
+from a read-only mount and reopens the persisted archive without network access.
+`scripts/version.sh` prints the Cargo package version for packaging and CI.

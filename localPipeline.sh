@@ -13,3 +13,4 @@ cargo llvm-cov --locked --all-targets --fail-under-lines 95
 cargo build --locked --release
 scripts/smoke.sh target/release/tokenusage2
 git diff --check
+scripts/docker-check.sh

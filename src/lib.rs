@@ -7,6 +7,8 @@ pub mod demo;
 pub mod discovery;
 pub mod ingest;
 pub mod pricing;
+pub mod provider;
+pub mod reconcile;
 pub mod records;
 pub mod render;
 pub mod snapshot;

@@ -13,6 +13,7 @@ use ratatui_core::{
 
 use unicode_width::UnicodeWidthStr;
 
+use crate::provider::{Health, Status};
 use crate::records::date_time;
 use crate::snapshot::{
     Group, Metric, Period, Row, Snapshot, Tally, Theme, View, compact, mask, project,
@@ -637,6 +638,7 @@ pub struct Display<'a> {
     pub mode: &'a str,
     pub status: &'a str,
     pub overlay: Option<(&'a str, &'a [String])>,
+    pub providers: &'a [Status],
 }
 
 pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String {
@@ -672,7 +674,23 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
     );
     let clock = clock.to_string();
     let clock_width = clock.len() as u16;
-    let show_clock = width > 125;
+    let show_clock = width > 125 && display.providers.is_empty();
+    let badges = (display.providers.len() as u16 * 11).min(width / 3);
+    for (index, status) in display.providers.iter().enumerate() {
+        let marker = if status.health == Health::Unknown {
+            '○'
+        } else {
+            '●'
+        };
+        let shade = match status.health {
+            Health::Operational => 80,
+            Health::Maintenance | Health::Degraded => 220,
+            Health::Outage => 203,
+            Health::Unknown => DIM,
+        };
+        let x = width - badges + index as u16 * 11;
+        canvas.put(x, 0, &format!("{marker} {}", status.provider), 10, shade);
+    }
     canvas.put(
         1,
         0,
@@ -680,7 +698,7 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
         if show_clock {
             width - clock_width - 3
         } else {
-            width - 2
+            width - badges - 2
         },
         45,
     );

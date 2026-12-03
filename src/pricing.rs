@@ -119,20 +119,11 @@ impl Pricing {
     }
 
     pub fn estimate(&self, event: &Event) -> Option<f64> {
-        let tag = self.backend(event);
-        let route = if event.tool == Tool::Claude
-            && event.route != "anthropic"
-            && self.labels.iter().all(|(p, _)| !p.matches(&event.model))
-        {
-            &event.route
-        } else {
-            tag
-        };
         self.configured
             .iter()
             .find(|(pattern, _)| pattern.matches(&event.model))
             .map(|(_, rate)| *rate)
-            .or_else(|| listed(&event.model, route))
+            .or_else(|| listed(&event.model, &event.route))
             .map(|rate| rate.cost(event.usage))
     }
 }

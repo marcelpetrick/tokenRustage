@@ -48,3 +48,15 @@ to `$XDG_DATA_HOME/tokenusage2/exports`. `Shift+R` removes the saved view at
 - `python3 scripts/screenshot.py target/release/tokenusage2 media/dashboard.png`
   captures the actual `--demo --once` view with synthetic, redacted identities.
   It requires Chromium or Chrome and uses DejaVu Sans Mono when available.
+
+## Provider status and reconciliation
+
+Use `--provider-status` or set `enabled = true` under `[provider_status]`
+in the TOML configuration to display separate Claude and OpenAI badges. The
+dashboard sends unauthenticated requests to their public status pages. The
+interactive renderer reads the cached status while a background thread polls.
+Use `--no-provider-status` to disable configured polling.
+
+`--doctor` shows the sources of retained Claude totals, including the scale
+measured from overlapping transcript days. It compares Codex with the native
+`threads.tokens_used` counter on shared threads after their latest compaction.

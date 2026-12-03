@@ -384,6 +384,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: Tz) -> Result<()
             redraw = true;
         }
         if redraw || snapshot.is_none() {
+            runtime.providers.poll();
             let (width, height) = terminal::size()?;
             let time = now();
             let view = &mut controller.view;
@@ -436,6 +437,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: Tz) -> Result<()
                     mode: runtime.mode(),
                     status: &status,
                     overlay,
+                    providers: runtime.providers.statuses(),
                 },
             );
             execute!(stdout, MoveTo(0, 0))?;

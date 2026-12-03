@@ -3,17 +3,20 @@
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use chrono::Utc;
 use chrono_tz::Tz;
 use clap::{ArgAction, Parser, ValueEnum};
 
-use crate::archive::Archive;
+use crate::archive::{Archive, meta};
 use crate::demo;
 use crate::discovery::{Config, Discovery, Env, Paths, discover, display_path, load_config};
 use crate::ingest::{Scan, scan};
 use crate::pricing::Pricing;
+use crate::provider::{Monitor, fetch};
+use crate::reconcile;
 use crate::snapshot::{Dataset, Group, Metric, Period, Theme, View, iso, mask};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
@@ -100,7 +103,7 @@ pub struct Runtime {
     pub found: Discovery,
     pub report: Scan,
     pub archive_path: Option<PathBuf>,
-    pub provider_enabled: bool,
+    pub providers: Monitor,
     pub duplicates: Vec<(String, String, u64)>,
     env: Env,
     archive: Option<Archive>,
@@ -136,6 +139,12 @@ impl Runtime {
         };
         let provider_enabled =
             !args.no_provider_status && (args.provider_status || config.provider_status.enabled);
+        let providers = Monitor::new(
+            provider_enabled && !args.csv,
+            Duration::from_secs_f64(config.provider_status.refresh_seconds),
+            Duration::from_secs_f64(config.provider_status.timeout_seconds),
+            fetch,
+        );
         let mut runtime = Self {
             paths,
             config,
@@ -149,7 +158,7 @@ impl Runtime {
             },
             archive_path,
             duplicates: vec![],
-            provider_enabled,
+            providers,
             env,
             archive,
         };
@@ -202,8 +211,14 @@ impl Runtime {
                 self.report.files_seen
             ),
         ];
-        if self.provider_enabled {
-            lines.push("Provider status enabled".into());
+        for status in self.providers.statuses() {
+            lines.push(format!(
+                "{} {} · {} · {}",
+                status.provider,
+                status.health.name(),
+                status.detail,
+                status.url
+            ));
         }
         for account in &self.data.accounts {
             let identity = account.identity.as_deref().map_or_else(
@@ -231,6 +246,23 @@ impl Runtime {
                     iso(Some(quota.observed_at), chrono_tz::UTC)
                         .unwrap_or_else(|| "unknown".into())
                 ));
+            }
+            let scale = self.archive.as_ref().and_then(|archive| {
+                meta(
+                    &archive.connection,
+                    &format!("statscache-scale:{}", account.id),
+                )
+                .ok()
+                .flatten()
+            });
+            if let Some(summary) = reconcile::summary(
+                account,
+                &self.data.events,
+                scale.as_deref(),
+                &self.paths,
+                &self.env,
+            ) {
+                lines.push(format!("  {summary}"));
             }
             for (_, owner, copied) in self
                 .duplicates
@@ -318,7 +350,7 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     let interactive = !args.doctor && !args.once && !args.json && !args.csv;
     let factory = factory(&env);
     let time = now();
-    let runtime = Runtime::load(&args, env, time)?;
+    let mut runtime = Runtime::load(&args, env, time)?;
     let mut view = if interactive {
         crate::terminal::load_preferences(&runtime.paths.state.join("tokenusage2/view.json"))
     } else {
@@ -346,6 +378,9 @@ pub fn run(args: Args, env: Env) -> Result<()> {
         }
         view.account = found.map(|a| a.id.clone());
     }
+    if args.doctor || args.once || args.json {
+        runtime.providers.wait();
+    }
     if args.doctor {
         println!("{}", runtime.doctor(&view).join("\n"));
         return Ok(());
@@ -372,7 +407,18 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     if args.csv {
         snapshot.write_csv(&view, stdout, false)?;
     } else if args.json {
-        serde_json::to_writer_pretty(&mut stdout, &snapshot.json(&view, &[]))?;
+        serde_json::to_writer_pretty(
+            &mut stdout,
+            &snapshot.json(
+                &view,
+                &runtime
+                    .providers
+                    .statuses()
+                    .iter()
+                    .map(|status| status.json(tz))
+                    .collect::<Vec<_>>(),
+            ),
+        )?;
         writeln!(stdout)?;
     } else {
         let color =
@@ -394,6 +440,7 @@ pub fn run(args: Args, env: Env) -> Result<()> {
                 mode: runtime.mode(),
                 status: &status,
                 overlay: None,
+                providers: runtime.providers.statuses(),
             },
         );
         write!(stdout, "{frame}")?;

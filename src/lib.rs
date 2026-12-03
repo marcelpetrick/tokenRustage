@@ -8,4 +8,6 @@ pub mod discovery;
 pub mod ingest;
 pub mod pricing;
 pub mod records;
+pub mod render;
 pub mod snapshot;
+pub mod terminal;

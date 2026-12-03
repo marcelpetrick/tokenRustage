@@ -14,7 +14,7 @@ use crate::demo;
 use crate::discovery::{Config, Discovery, Env, Paths, discover, display_path, load_config};
 use crate::ingest::{Scan, scan};
 use crate::pricing::Pricing;
-use crate::snapshot::{Dataset, Group, Metric, Period, Theme, View, compact, iso, mask};
+use crate::snapshot::{Dataset, Group, Metric, Period, Theme, View, iso, mask};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 enum Color {
@@ -279,23 +279,32 @@ fn timezone(explicit: Option<&str>, env: &Env) -> Result<Tz> {
         .unwrap_or(chrono_tz::UTC))
 }
 
-fn view(args: &Args, env: &Env) -> View {
+fn factory(env: &Env) -> View {
     View {
-        period: args.period.unwrap_or_default(),
-        group: args.group.unwrap_or_default(),
-        detail: args.breakdown.unwrap_or(Group::Model),
-        metric: args.metric.unwrap_or_default(),
-        theme: args
-            .theme
-            .unwrap_or(if env.get("NO_COLOR").is_some_and(|s| !s.is_empty()) {
-                Theme::Plain
-            } else {
-                Theme::Default
-            }),
-        redact: args.redact,
-        interval: args.interval.unwrap_or(2.0),
+        theme: if env.get("NO_COLOR").is_some_and(|s| !s.is_empty()) {
+            Theme::Plain
+        } else {
+            Theme::Default
+        },
         ..View::default()
     }
+}
+
+fn apply_flags(view: &mut View, args: &Args, factory: &View) {
+    view.period = args.period.unwrap_or(view.period);
+    view.group = args.group.unwrap_or(view.group);
+    view.detail = args.breakdown.unwrap_or(view.detail);
+    view.metric = args.metric.unwrap_or(view.metric);
+    view.theme = args.theme.unwrap_or(if factory.theme == Theme::Plain {
+        Theme::Plain
+    } else {
+        view.theme
+    });
+    if args.redact || args.no_redact {
+        view.redact = args.redact;
+    }
+    view.interval = args.interval.unwrap_or(view.interval);
+    view.account = args.account.clone().or_else(|| view.account.take());
 }
 
 pub fn run(args: Args, env: Env) -> Result<()> {
@@ -306,16 +315,23 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     if args.width == Some(0) || args.height == Some(0) {
         bail!("--width and --height must be positive");
     }
-    let mut view = view(&args, &env);
+    let interactive = !args.doctor && !args.once && !args.json && !args.csv;
+    let factory = factory(&env);
     let time = now();
     let runtime = Runtime::load(&args, env, time)?;
-    if let Some(wanted) = &args.account {
-        let Some(account) = runtime
+    let mut view = if interactive {
+        crate::terminal::load_preferences(&runtime.paths.state.join("tokenusage2/view.json"))
+    } else {
+        factory.clone()
+    };
+    apply_flags(&mut view, &args, &factory);
+    if let Some(wanted) = &view.account {
+        let found = runtime
             .data
             .accounts
             .iter()
-            .find(|a| &a.id == wanted || &a.label == wanted)
-        else {
+            .find(|a| &a.id == wanted || &a.label == wanted);
+        if found.is_none() && args.account.is_some() {
             let known = runtime
                 .data
                 .accounts
@@ -327,18 +343,23 @@ pub fn run(args: Args, env: Env) -> Result<()> {
                 "unknown account {wanted:?} (known: {})",
                 if known.is_empty() { "none" } else { &known }
             );
-        };
-        view.account = Some(account.id.clone());
+        }
+        view.account = found.map(|a| a.id.clone());
     }
     if args.doctor {
         println!("{}", runtime.doctor(&view).join("\n"));
         return Ok(());
     }
-    if !args.once && !args.json && !args.csv {
-        bail!("the live dashboard needs a terminal; use --once, --json, --csv or --doctor");
+    if interactive {
+        if !(io::stdout().is_terminal() && io::stdin().is_terminal()) {
+            bail!("the live dashboard needs a terminal; use --once, --json, --csv or --doctor");
+        }
+        return crate::terminal::run(runtime, view, factory, tz);
     }
-    let width = args.width.unwrap_or(160);
-    let bucket_width = args.once.then(|| usize::from(width).saturating_sub(12) / 5);
+    let (terminal_width, terminal_height) = crossterm::terminal::size().unwrap_or((160, 48));
+    let width = args.width.unwrap_or(terminal_width);
+    let height = args.height.unwrap_or(terminal_height);
+    let bucket_width = args.once.then(|| crate::terminal::width_for_buckets(width));
     let snapshot = runtime.data.snapshot(
         &view,
         time,
@@ -354,52 +375,28 @@ pub fn run(args: Args, env: Env) -> Result<()> {
         serde_json::to_writer_pretty(&mut stdout, &snapshot.json(&view, &[]))?;
         writeln!(stdout)?;
     } else {
-        let color = view.theme != Theme::Plain
-            && (args.color == Color::Always || (args.color == Color::Auto && stdout.is_terminal()));
-        let style = if color { "\x1b[1;38;5;45m" } else { "" };
-        let reset = if color { "\x1b[0m" } else { "" };
-        let mut lines = vec![
-            format!(
-                "{style}tokenUsage2{reset} · {} · {}/min incl cache · {}/min fresh · 5m avg",
-                runtime.mode(),
-                compact(snapshot.rate.total as f64 / 5.0),
-                compact(snapshot.rate.fresh() as f64 / 5.0)
-            ),
-            format!(
-                "Today {}   Week {}   Month {}   All {}",
-                compact(snapshot.totals.today.value(view.metric)),
-                compact(snapshot.totals.week.value(view.metric)),
-                compact(snapshot.totals.month.value(view.metric)),
-                compact(snapshot.totals.all.value(view.metric))
-            ),
-        ];
-        for row in &snapshot.accounts {
-            lines.push(format!(
-                "{} · {}",
-                row.account.label,
-                compact(row.totals.all.value(view.metric))
-            ));
+        let color =
+            args.color == Color::Always || (args.color == Color::Auto && stdout.is_terminal());
+        if !color {
+            view.theme = Theme::Plain;
         }
-        lines.push(format!(
-            "Timeline · {} · {} · {}",
-            view.period.name(),
-            view.group.name(),
-            view.metric.name()
-        ));
-        for b in &snapshot.buckets {
-            lines.push(format!(
-                "{}  {:>10}  cache {:.0}%",
-                b.label,
-                compact(b.total.value(view.metric)),
-                100.0 * b.cache_share
-            ));
-        }
-        for line in lines
-            .into_iter()
-            .take(usize::from(args.height.unwrap_or(48)))
-        {
-            writeln!(stdout, "{line}")?;
-        }
+        let status = format!(
+            "{} usage records · {} files read",
+            runtime.data.events.len(),
+            runtime.report.files_read
+        );
+        let frame = crate::render::render(
+            &snapshot,
+            &view,
+            crate::render::Display {
+                width,
+                height,
+                mode: runtime.mode(),
+                status: &status,
+                overlay: None,
+            },
+        );
+        write!(stdout, "{frame}")?;
     }
     Ok(())
 }

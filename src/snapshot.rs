@@ -309,10 +309,18 @@ pub fn iso(ts: Option<f64>, tz: Tz) -> Option<String> {
 }
 
 pub fn mask(identity: &str) -> String {
-    if let Some((person, domain)) = identity.split_once('@') {
-        format!("{}***@{domain}", person.chars().next().unwrap_or('*'))
+    let Some((person, domain)) = identity.split_once('@') else {
+        return identity.into();
+    };
+    let local = person.chars().take(1).collect::<String>();
+    if let Some((head, tld)) = domain.rsplit_once('.') {
+        let host = head
+            .chars()
+            .next()
+            .map_or_else(String::new, |ch| format!("{ch}…"));
+        format!("{local}…@{host}.{tld}")
     } else {
-        identity.into()
+        format!("{local}…@{domain}")
     }
 }
 
@@ -645,7 +653,7 @@ impl Snapshot {
     pub fn json(&self, view: &View, provider_status: &[Value]) -> Value {
         let rows: Vec<_> = self.accounts.iter().map(|row| {
             let a = &row.account;
-            let identity = a.identity.as_deref().map(|identity| if view.redact { mask(identity) } else { identity.into() });
+            let identity = if view.redact { Some(mask(a.identity.as_deref().unwrap_or_default())) } else { a.identity.clone() };
             let quotas: Vec<_> = row.quotas.iter().map(|q| {
                 let rolled = rolled(q, self.now);
                 json!({"window":q.window, "used_percent": (!rolled).then_some(q.used_percent), "rolled":rolled,

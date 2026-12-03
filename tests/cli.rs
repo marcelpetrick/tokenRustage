@@ -53,11 +53,11 @@ fn exercises_modes_and_arguments() {
     }
     let one = output(&[
         "--demo", "--once", "--theme", "midnight", "--color", "always", "--width", "72",
-        "--height", "10", "--period", "week", "--group", "backend", "--metric", "fresh",
+        "--height", "30", "--period", "week", "--group", "backend", "--metric", "fresh",
     ]);
     assert!(one.contains("\x1b["));
     assert!(one.contains("Timeline · week · backend · fresh"));
-    assert!(one.lines().count() <= 10);
+    assert!(one.lines().count() == 30);
     assert!(
         !output(&["--demo", "--once", "--theme", "plain", "--color", "never"]).contains('\x1b')
     );
@@ -73,7 +73,7 @@ fn exercises_modes_and_arguments() {
         "codex",
     ]))
     .unwrap();
-    assert_eq!(data["accounts"][0]["identity"], "c***@example.test");
+    assert_eq!(data["accounts"][0]["identity"], "c…@e….test");
     assert_eq!(data["accounts"].as_array().unwrap().len(), 1);
     assert_eq!(data["rate"]["window_seconds"], 300);
     assert!(data["totals"]["all"]["total"].as_u64().unwrap() > 0);
@@ -88,7 +88,7 @@ fn exercises_modes_and_arguments() {
     ]);
     assert!(csv.starts_with("period,bucket_start,bucket,group_by,group,calls,input,cache_read"));
     assert!(csv.contains(",project,tokenRustage,"));
-    assert!(output(&["--demo", "--doctor", "--redact"]).contains("c***@example.test"));
+    assert!(output(&["--demo", "--doctor", "--redact"]).contains("c…@e….test"));
 }
 
 #[test]
@@ -144,5 +144,22 @@ fn scans_real_files_and_opens_archive_after_the_source_disappears() {
             .status
             .code(),
         Some(2)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn interactive_dashboard_with_a_real_terminal() {
+    let output = Command::new("python3")
+        .args([
+            "scripts/terminal_test.py",
+            env!("CARGO_BIN_EXE_tokenusage2"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

@@ -36,7 +36,7 @@ fn metrics_buckets_exports_and_stale_quota() {
     let encoded = snapshot.json(&view, &[]);
     assert_eq!(encoded["accounts"][0]["running"], 1);
     assert_eq!(encoded["accounts"][0]["quotas"][0]["rolled"], true);
-    assert_eq!(encoded["accounts"][3]["identity"], serde_json::Value::Null);
+    assert_eq!(encoded["accounts"][3]["identity"], "");
     assert_eq!(snapshot.selected, 0);
     assert!(
         snapshot

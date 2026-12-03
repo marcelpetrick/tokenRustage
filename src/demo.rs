@@ -61,7 +61,15 @@ pub fn dataset(now: f64) -> Dataset {
             let volume = (day * 17 + day * day * 11 + 3 + index * 5) % 70 + 12;
             for step in 0..(volume / (index + 1)) {
                 let seed = (day * 37 + step * 43 + index * 47) as u64;
-                let ts = now - (day * 86_400 + step * (140 + index * 10) + 10 + index * 20) as f64;
+                let ts = now
+                    - (day * 86_400
+                        + (if step < 4 {
+                            step * 51
+                        } else {
+                            step * (990 + index * 230) + (seed as usize % 3600)
+                        })
+                        + 10
+                        + index * 20) as f64;
                 let project =
                     ["tokenRustage", "workbench", "weather-panel", "dotfiles"][seed as usize % 4];
                 data.events.push(Event {

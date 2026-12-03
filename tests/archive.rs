@@ -1,0 +1,271 @@
+// SPDX-FileCopyrightText: 2026 Marcel Petrick
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+use serde_json::json;
+use tempfile::tempdir;
+use tokenrustage::archive::Archive;
+use tokenrustage::discovery::{Config, Env, Paths, discover};
+use tokenrustage::ingest::scan;
+
+fn write(home: &Path, name: &str, body: impl AsRef<[u8]>) {
+    let path = home.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body).unwrap();
+}
+
+fn transcript(day: u8, id: &str, input: u64) -> String {
+    format!(
+        "{}\n",
+        json!({
+            "type":"assistant", "timestamp":format!("2026-11-{day:02}T11:00:00Z"),
+            "requestId":format!("req_{id}"),"message":{"id":id,"model":"claude-sonnet-4-6","usage":{"input_tokens":input},"content":"private fixture text"}
+        })
+    )
+}
+
+#[test]
+fn scans_agents_reuses_offsets_rolls_back_bad_sources_and_retains_history() {
+    let temp = tempdir().unwrap();
+    let home = temp.path();
+    let paths = Paths::new(home.into(), &Env::new());
+    let transcript_path = ".claude/projects/example/log.jsonl";
+    write(
+        home,
+        transcript_path,
+        format!(
+            "{}{}",
+            transcript(23, "first", 10),
+            transcript(24, "second", 20)
+        ),
+    );
+    write(
+        home,
+        ".claude-mirror/projects/example/log.jsonl",
+        format!(
+            "{}{}",
+            transcript(23, "first", 10),
+            transcript(24, "second", 20)
+        ),
+    );
+    write(
+        home,
+        ".claude-mirror/stats-cache.json",
+        r#"{"dailyModelTokens":[{"date":"2026-11-20","tokensByModel":{"claude-sonnet-4-6":400}}]}"#,
+    );
+    write(
+        home,
+        ".claude/stats-cache.json",
+        r#"{"lastComputedDate":"2026-11-25","dailyModelTokens":[
+      {"date":"2026-11-21","tokensByModel":{"claude-sonnet-4-6":100,"nothing":0}},
+      {"date":"2026-11-23","tokensByModel":{"claude-sonnet-4-6":20}},
+      {"date":"2026-11-24","tokensByModel":{"claude-sonnet-4-6":40}},
+      {"date":"invalid","tokensByModel":{"skip":4}}
+    ]}"#,
+    );
+    write(
+        home,
+        ".claude/acct-rate-limit.json",
+        r#"{"updated_at":42,"five_hour":{"used_percentage":90}}"#,
+    );
+    write(
+        home,
+        ".claude/wrong-rate-limit.json",
+        r#"{"source":"other"}"#,
+    );
+    write(
+        home,
+        ".local/state/bar/quota/claude.json",
+        r#"{"updated_at":43,"five_hour":{"used_percentage":91}}"#,
+    );
+    write(
+        home,
+        ".codex/sessions/rollout-2026-11-24-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p.jsonl",
+        concat!(
+            r#"{"type":"session_meta","payload":{"id":"fixture","cwd":"/sample"}}"#,
+            "\n",
+            r#"{"type":"turn_context","payload":{"model":"gpt-5.4"}}"#,
+            "\n",
+            r#"{"type":"event_msg","timestamp":"2026-11-24T11:00:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":60,"cached_input_tokens":20},"total_token_usage":{"total_tokens":60}},"rate_limits":{"primary":{"used_percent":10,"window_minutes":300}}}}"#,
+            "\n"
+        ),
+    );
+    write(home, ".codex/sessions/ignore.jsonl", "");
+    write(home, ".local/share/opencode/opencode.db", "");
+    let open = Connection::open(home.join(".local/share/opencode/opencode.db")).unwrap();
+    open.execute_batch("CREATE TABLE message(id TEXT,time_updated,data);")
+        .unwrap();
+    open.execute("INSERT INTO message VALUES ('fixture',5,?1)", [r#"{"role":"assistant","time":{"created":1795520000000},"tokens":{"input":10,"output":6,"reasoning":3,"cache":{"read":100,"write":2}}}"#]).unwrap();
+    open.execute_batch(
+        "INSERT INTO message VALUES ('bad-column',6,9),('bad-json','not-a-stamp','{');",
+    )
+    .unwrap();
+    write(home, "unusable.db", "garbage");
+    let mut config = Config::default();
+    config.discovery.opencode_dbs.push("~/unusable.db".into());
+    let found = discover(&paths, &Env::new(), &config, &home.join("proc"));
+    let file = home.join("archives/nested/test.sqlite");
+    let mut archive = Archive::open(Some(&file)).unwrap();
+    let mut peer = Archive::open(Some(&file)).unwrap();
+    let first = scan(&mut archive, &found.accounts, &paths, 1_795_600_000.0).unwrap();
+    assert_eq!(
+        (first.events_changed, first.errors, first.problems.len()),
+        (5, 2, 1)
+    );
+    assert_eq!(archive.accounts().unwrap().len(), 5);
+    assert_eq!(
+        archive
+            .events()
+            .unwrap()
+            .iter()
+            .map(|event| event.usage.total())
+            .sum::<u64>(),
+        261
+    );
+    assert_eq!(archive.quotas().unwrap()[0].used_percent, 91.0);
+    assert_eq!(
+        archive.copies().unwrap(),
+        vec![(
+            "claude:~/.claude-mirror".into(),
+            "claude:~/.claude".into(),
+            2
+        )]
+    );
+    let warm = scan(&mut peer, &found.accounts, &paths, 1_795_600_001.0).unwrap();
+    assert_eq!(warm.bytes_read, 0);
+    assert_eq!(warm.events_changed, 0);
+
+    let mut append = OpenOptions::new()
+        .append(true)
+        .open(home.join(transcript_path))
+        .unwrap();
+    let full = transcript(24, "third", 11);
+    let mid = full.len() / 2;
+    append.write_all(&full.as_bytes()[..mid]).unwrap();
+    assert_eq!(
+        scan(&mut peer, &found.accounts, &paths, 1_795_600_002.0)
+            .unwrap()
+            .bytes_read,
+        0
+    );
+    append.write_all(&full.as_bytes()[mid..]).unwrap();
+    let consumed = scan(&mut archive, &found.accounts, &paths, 1_795_600_003.0).unwrap();
+    assert_eq!(consumed.bytes_read, full.len() as u64);
+    assert!(
+        peer.events()
+            .unwrap()
+            .iter()
+            .any(|e| e.key == "claude:third:req_third")
+    );
+
+    write(
+        home,
+        transcript_path,
+        format!(
+            "{}{}{}{}",
+            transcript(24, "new", 30),
+            transcript(24, "larger", 45),
+            transcript(24, "read", 90),
+            transcript(24, "fourth", 14)
+        ),
+    );
+    let rerun = scan(&mut peer, &found.accounts, &paths, 1_795_600_004.0).unwrap();
+    assert!(rerun.bytes_read > 300);
+    assert!(
+        archive
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.key == "claude:new:req_new")
+    );
+    assert!(
+        archive
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.key == "claude:first:req_first")
+    );
+    write(home, ".claude/stats-cache.json", "bad");
+    assert_eq!(
+        scan(&mut archive, &found.accounts, &paths, 1_795_600_005.0)
+            .unwrap()
+            .problems
+            .len(),
+        2
+    );
+    fs::remove_dir_all(home.join(".claude/projects")).unwrap();
+    assert!(
+        Archive::open(Some(&file))
+            .unwrap()
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.usage.unsplit > 0)
+    );
+    let raw = fs::read(file).unwrap();
+    assert!(
+        !raw.windows(b"private fixture text".len())
+            .any(|bytes| bytes == b"private fixture text")
+    );
+}
+
+#[test]
+fn migrates_version_one_and_protects_future_or_invalid_archives() {
+    let temp = tempdir().unwrap();
+    let file = temp.path().join("old.sqlite");
+    let raw = Connection::open(&file).unwrap();
+    raw.execute_batch(include_str!("../src/schema.sql"))
+        .unwrap();
+    raw.execute_batch("INSERT INTO meta VALUES ('schema','1');
+        ALTER TABLE events RENAME COLUMN route TO backend; ALTER TABLE events DROP COLUMN cache_write_1h;
+        INSERT INTO events VALUES ('claude:claude:~/legacy:msg:req','1795000000','claude','claude:~/legacy','model','proxy','path','session',5,0,0,6,0,0);
+        INSERT INTO events VALUES ('codex:codex:~/legacy:thread:20','1795000000','codex','codex:~/legacy','model','openai','path','thread',5,0,0,6,0,0);
+        INSERT INTO events VALUES ('codex:codex:~/legacy:thread:10','1795000001','codex','codex:~/legacy','model','openai','path','thread',5,0,0,6,0,0);
+        INSERT INTO events VALUES ('codex:custom','1795000002','codex','codex:~/legacy','model','openai','path','thread',5,0,0,6,0,0);").unwrap();
+    let mut archive = Archive::open(Some(&file)).unwrap();
+    let data = archive.events().unwrap();
+    assert_eq!(data[0].key, "claude:msg:req");
+    assert!(data[0].route.is_empty());
+    assert_eq!(data[2].key, "codex:thread:10:r1");
+    assert_eq!(data[2].usage.total(), 11);
+    raw.execute("UPDATE events SET ts=1e20 WHERE tool='claude'", [])
+        .unwrap();
+    assert!(
+        archive
+            .events()
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("timestamp")
+    );
+    raw.execute(
+        "UPDATE events SET ts=1795000000, tool='broken' WHERE tool='claude'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        archive
+            .events()
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("unknown archive tool")
+    );
+    for version in ["9", "invalid"] {
+        raw.execute(
+            "UPDATE meta SET value=?1 WHERE key='schema'",
+            params![version],
+        )
+        .unwrap();
+        assert!(Archive::open(Some(&file)).is_err());
+        let paths = Paths::new(temp.path().into(), &Env::new());
+        assert!(scan(&mut archive, &[], &paths, 0.0).is_err());
+    }
+    fs::write(temp.path().join("corrupt"), "not a database").unwrap();
+    assert!(Archive::open(Some(&temp.path().join("corrupt"))).is_err());
+    assert!(Archive::open(None).unwrap().events().unwrap().is_empty());
+}

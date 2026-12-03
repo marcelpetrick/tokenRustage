@@ -3,7 +3,7 @@
 
 [package]
 name = "tokenrustage"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/marcelpetrick/tokenRustage"
@@ -20,12 +20,16 @@ unsafe_code = "forbid"
 [dependencies]
 anyhow = "1.0.105"
 base64 = "0.23.1"
+blake2 = "0.11.0"
 chrono = "0.4.45"
+hex = "0.4.3"
 memchr = "2.8.3"
 regex = "1.13.2"
+rusqlite = { version = "0.43.0", features = ["bundled", "fallible_uint"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 toml = { version = "1.2.3", features = ["preserve_order"] }
+walkdir = "2.5.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"

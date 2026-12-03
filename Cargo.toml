@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Marcel Petrick
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "tokenrustage"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/marcelpetrick/tokenRustage"
+authors = ["Marcel Petrick <mail@marcelpetrick.it>"]
+description = "Local token usage dashboard for coding agents"
+
+[[bin]]
+name = "tokenusage2"
+path = "src/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

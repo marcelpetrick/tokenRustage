@@ -10,6 +10,7 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 
@@ -70,7 +71,7 @@ def generate(home):
     )
     db = home / ".local/share/opencode/opencode.db"
     db.parent.mkdir(parents=True)
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute(
             "CREATE TABLE message(id TEXT,time_updated INTEGER,data TEXT)"
         )

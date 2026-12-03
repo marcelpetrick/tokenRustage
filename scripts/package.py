@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import tempfile
 import tomllib
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ def verify(binary, scratch):
     home = scratch / "home"
     home.mkdir()
     archive = home / "legacy.sqlite"
-    with sqlite3.connect(archive) as database:
+    with closing(sqlite3.connect(archive)) as database, database:
         database.executescript((ROOT / "src/schema.sql").read_text(encoding="utf-8"))
         database.execute("INSERT INTO meta VALUES ('schema','7')")
         database.execute(

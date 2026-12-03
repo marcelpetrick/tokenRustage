@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.8
+
+Close the package replay's SQLite handle before cleaning up its temporary
+directory on Windows.
+
 ## 0.4.7
 
 Read archived accounts, quotas, usage and copy counts from one database

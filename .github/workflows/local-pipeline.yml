@@ -8,18 +8,26 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
-      - run: python -m pip install ruff==0.17.2
+          python-version: '3.15.2'
+      - run: python -m pip install ruff==0.17.6
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy,llvm-tools-preview
       - run: rustup override set 1.100.1
-      - run: cargo install cargo-llvm-cov --locked --version 0.9.2
-      - run: command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
+      - run: cargo install cargo-llvm-cov --locked --version 0.9.3
+      - name: Install ShellCheck v0.12.0
+        run: |
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location \
+            https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz \
+            --output "$archive"
+          printf '%s  %s\n' 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 "$archive" | sha256sum --check
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/shellcheck-v0.12.0" >> "$GITHUB_PATH"
       - name: Run the local pipeline in a terminal
         run: script --quiet --return --command 'stty rows 44 cols 150 && ./localPipeline.sh' /dev/null
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: marcelpetrick/tokenUsage2
           ref: 72dce38282b5a95c11226749b7041fe01aeb8911

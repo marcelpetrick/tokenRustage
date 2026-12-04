@@ -15,7 +15,7 @@ The reference is [v0.15.0 at 72dce382](https://github.com/marcelpetrick/tokenUsa
 
 ## Development
 
-Install Rust 1.100.1 or later with `rustfmt`, `clippy` and `llvm-tools-preview`, Python 3.14, ShellCheck, Ruff 0.17.2, and `cargo install cargo-llvm-cov --locked --version 0.9.2`. Run `./localPipeline.sh` for script linting, formatting, static checks, coverage-instrumented tests, release build and the binary smoke test. GitHub Actions invokes the same script. `scripts/smoke.sh <binary>` checks the version of an already-built release executable.
+Install Rust 1.100.1 or later with `rustfmt`, `clippy` and `llvm-tools-preview`, Python 3.15.2, ShellCheck 0.12.0, Ruff 0.17.6, and `cargo install cargo-llvm-cov --locked --version 0.9.3`. Run `./localPipeline.sh` for script linting, formatting, static checks, coverage-instrumented tests, release build and the binary smoke test. GitHub Actions invokes the same script. `scripts/smoke.sh <binary>` checks the version of an already-built release executable.
 
 See the [Python and Rust comparison](docs/comparison.md) for dashboard screenshots,
 benchmarks, migration effort and remaining gaps. See the [migration plan](docs/plan.md),

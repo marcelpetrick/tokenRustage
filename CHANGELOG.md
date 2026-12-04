@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.13
+
+Pin direct dependencies and CI actions. Update Ctrl-C handling, lint and
+coverage tools, and artifact download to their current stable releases.
+
 ## 0.4.12
 
 Document the Python and Rust comparison with fresh benchmarks, dashboard

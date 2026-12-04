@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.10
+
+Isolate the interactive test from the caller's terminal and check resize in
+both directions while refresh is paused. Scope the archive replay to its
+fixture account so other running agents cannot change its results.
+
 ## 0.4.9
 
 Verify session breakdowns with a fixed clock, including when a demo run begins

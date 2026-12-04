@@ -55,7 +55,16 @@ def exercise(binary, home):
         "XDG_DATA_HOME": str(home / "data"),
         "XDG_STATE_HOME": str(home / "state"),
     }
-    child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, env=env)
+    # Crossterm prefers /dev/tty for dimensions. A new session prevents it
+    # from reading the caller's terminal instead of the test PTY on stdout.
+    child = subprocess.Popen(
+        command,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env,
+        start_new_session=True,
+    )
     try:
         os.close(slave)
         expect(master, "Live feed")
@@ -93,9 +102,15 @@ def exercise(binary, home):
         for name in ("timeline", "breakdown"):
             if len(list(exports.glob(f"{name}-*.csv"))) != 2:
                 raise AssertionError(f"Expected two {name} CSV exports")
+        # A periodic refresh could otherwise redraw without a resize event.
+        os.write(master, b" ")
+        expect(master, "paused")
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 10, 40, 0, 0))
         child.send_signal(signal.SIGWINCH)
         expect(master, "enlarge the terminal")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 150, 0, 0))
+        child.send_signal(signal.SIGWINCH)
+        expect(master, "Live feed")
         os.write(master, b"q")
         if child.wait(timeout=5) != 0:
             raise AssertionError("Dashboard failed to quit cleanly")

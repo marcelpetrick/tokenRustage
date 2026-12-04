@@ -98,12 +98,13 @@ fn scans_real_files_and_opens_archive_after_the_source_disappears() {
         r#"{"type":"assistant","timestamp":"9998-12-30T01:00:00Z","requestId":"req_future","message":{"id":"future","model":"claude-sonnet-4-6","usage":{"input_tokens":1000}}}"#, "\n",
         r#"{"usage":"#, "\n")).unwrap();
     let home_arg = home.path().to_str().unwrap();
+    let account = "claude:~/.claude";
     let data: serde_json::Value = serde_json::from_str(&output(&[
         "--home",
         home_arg,
         "--json",
         "--account",
-        "claude:~/.claude",
+        account,
         "--group",
         "tool",
         "--breakdown",
@@ -130,8 +131,15 @@ fn scans_real_files_and_opens_archive_after_the_source_disappears() {
     assert!(diag.contains("Archive: in memory"));
     assert!(diag.contains("malformed records skipped"));
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
-    let data: serde_json::Value =
-        serde_json::from_str(&output(&["--home", home_arg, "--json"])).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&output(&[
+        "--home",
+        home_arg,
+        "--json",
+        "--account",
+        account,
+    ]))
+    .unwrap();
+    assert_eq!(data["accounts"][0]["id"], account);
     assert_eq!(data["accounts"][0]["archived"], true);
     assert_eq!(data["totals"]["all"]["total"], 34);
     assert!(output(&["--home", home_arg, "--doctor"]).contains("archive"));

@@ -17,7 +17,8 @@ jobs:
       - run: rustup override set 1.100.1
       - run: cargo install cargo-llvm-cov --locked --version 0.9.2
       - run: command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
-      - run: ./localPipeline.sh
+      - name: Run the local pipeline in a terminal
+        run: script --quiet --return --command 'stty rows 44 cols 150 && ./localPipeline.sh' /dev/null
       - uses: actions/checkout@v7
         with:
           repository: marcelpetrick/tokenUsage2

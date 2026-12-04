@@ -48,7 +48,9 @@ to `$XDG_DATA_HOME/tokenusage2/exports`. `Shift+R` removes the saved view at
   Cargo integration tests call this script on Unix, so Python 3 is required.
 - `python3 scripts/reference_check.py target/release/tokenusage2 ../tokenUsage2/.venv/bin/tokenusage2`
   compares JSON reports from identical fixtures and exchanges SQLite archives
-  with the pinned Python release.
+  with the pinned Python release. On Linux, run it without live agent processes
+  or prefix the command with `unshare --user --map-root-user --mount --pid --fork --mount-proc`
+  so discovery sees only processes in the test namespace.
 - `python3 scripts/screenshot.py target/release/tokenusage2 media/dashboard.png`
   captures the actual `--demo --once` view with synthetic, redacted identities.
   It requires Chromium or Chrome and uses DejaVu Sans Mono when available.

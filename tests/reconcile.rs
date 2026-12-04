@@ -38,7 +38,7 @@ fn native_totals_scope_excludes_pre_compaction_increments() {
     fs::write(code.join("state_old.sqlite"), "").unwrap();
     fs::write(code.join("unrelated.txt"), "").unwrap();
     assert!(summary(account, &[fixture.clone()], None, &paths, &Env::new()).is_none());
-    let conn = Connection::open(code.join("state_9.sqlite")).unwrap();
+    let conn = Connection::open(code.join("state_0.sqlite")).unwrap();
     conn.execute_batch("CREATE TABLE threads(id TEXT, tokens_used INTEGER);")
         .unwrap();
     conn.execute(

@@ -24,16 +24,18 @@ def verify(binary, scratch):
     home = scratch / "home"
     home.mkdir()
     archive = home / "legacy.sqlite"
+    account = "claude:old"
     with closing(sqlite3.connect(archive)) as database, database:
         database.executescript((ROOT / "src/schema.sql").read_text(encoding="utf-8"))
         database.execute("INSERT INTO meta VALUES ('schema','7')")
         database.execute(
-            "INSERT INTO accounts VALUES ('claude:old','claude','legacy',?,NULL,NULL,1)",
-            (str(home / "retired"),),
+            "INSERT INTO accounts VALUES (?,'claude','legacy',?,NULL,NULL,1)",
+            (account, str(home / "retired")),
         )
         database.execute(
             "INSERT INTO events VALUES ('claude:fixture:req_fixture',1774746000,'claude',"
-            "'claude:old','claude-sonnet-4-6','anthropic','/demo','fixture',18,12,10,2,0,0,0)"
+            "?,'claude-sonnet-4-6','anthropic','/demo','fixture',18,12,10,2,0,0,0)",
+            (account,),
         )
     env = {
         **os.environ,
@@ -54,6 +56,8 @@ def verify(binary, scratch):
             "UTC",
             "--archive",
             str(archive),
+            "--account",
+            account,
         ],
         text=True,
         env=env,
@@ -61,6 +65,7 @@ def verify(binary, scratch):
     snapshot = json.loads(response)
     if (
         snapshot["totals"]["all"]["total"] != 42
+        or snapshot["accounts"][0]["id"] != account
         or not snapshot["accounts"][0]["archived"]
     ):
         raise RuntimeError("The installed package failed the legacy archive replay")

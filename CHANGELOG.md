@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12
+
+Document the Python and Rust comparison with fresh benchmarks, dashboard
+captures, recorded migration effort and remaining gaps.
+
 ## 0.4.11
 
 Drain pending terminal output before waiting for the dashboard to quit in the

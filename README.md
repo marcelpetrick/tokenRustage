@@ -56,6 +56,8 @@ to `$XDG_DATA_HOME/tokenusage2/exports`. `Shift+R` removes the saved view at
 - `python3 scripts/screenshot.py target/release/tokenusage2 media/dashboard.png`
   captures the actual `--demo --once` view with synthetic, redacted identities.
   It requires Chromium or Chrome and uses DejaVu Sans Mono when available.
+- `scripts/visual_compare.py` captures both releases on the same synthetic
+  three-tool fixture at two terminal sizes. See the [matched dashboard review](docs/comparison.md#shared-data-dashboard-review).
 
 ## Provider status and reconciliation
 

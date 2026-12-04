@@ -456,6 +456,15 @@ impl Dataset {
                     view.period
                         .span(when.to_zoned_datetime(tz.clone()).date(), today)
                 });
+        let count = if width.is_some() {
+            count.max(match view.period {
+                Period::Day => 14,
+                Period::Week => 8,
+                Period::Month => 6,
+            })
+        } else {
+            count
+        };
         snapshot.span = count;
         let length = width.map_or(count, |size| count.min(size.max(1)));
         let cursor = view.cursor.min(count - 1);

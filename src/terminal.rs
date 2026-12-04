@@ -356,7 +356,7 @@ impl Drop for Screen {
 }
 
 pub fn width_for_buckets(width: u16) -> usize {
-    usize::from(width.min(300).saturating_sub(12)) / 3
+    usize::from(width.min(300).saturating_sub(11)) / 2
 }
 
 pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Result<()> {

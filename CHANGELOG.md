@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.14
+
+Keep quota columns aligned in compact terminals, restore account names and
+older dates in the live feed, and show breakdown totals and sub-cent costs.
+Label the selected timeline value and include a matched dashboard comparison.
+
 ## 0.4.13
 
 Pin direct dependencies and CI actions. Update Ctrl-C handling, lint and

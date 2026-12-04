@@ -131,38 +131,51 @@ fn color(position: usize, palette: u64) -> u8 {
     COLORS[(position * stride + palette as usize % 20) % 20]
 }
 
-fn columns(canvas: &mut Canvas, rect: Rect, row: u16, values: &[(&str, u16)], color: u8) {
-    let mut x = rect.x + 2;
-    let end = rect.x + rect.width - 1;
-    let available = end.saturating_sub(x);
-    let mut widths: Vec<_> = values.iter().map(|(_, width)| *width).collect();
-    let mut required = widths.iter().sum::<u16>() + (widths.len() as u16).saturating_sub(1);
-    while required > available {
-        let Some(width) = widths.iter_mut().filter(|width| **width > 5).max() else {
-            break;
-        };
-        *width -= 1;
-        required -= 1;
-    }
-    for ((text, _), width) in values.iter().zip(widths) {
-        if x >= end {
-            break;
+type Column = (&'static str, u16, u8);
+
+fn column_widths<const N: usize>(columns: &[Column; N], width: u16, flexible: usize) -> [u16; N] {
+    let mut order: [usize; N] = std::array::from_fn(|index| index);
+    order.sort_by_key(|&index| columns[index].2);
+    let mut remaining = width - 2;
+    let mut widths = [0; N];
+    for index in order {
+        let size = columns[index].1;
+        if size < remaining {
+            widths[index] = size;
+            remaining -= size + 1;
         }
-        canvas.put(x, row, text, width.min(end - x), color);
-        x += width + 1;
+    }
+    widths[flexible] += remaining;
+    widths
+}
+
+fn columns<const N: usize>(
+    canvas: &mut Canvas,
+    x: u16,
+    y: u16,
+    widths: &[u16; N],
+    cells: [(&str, u8); N],
+) {
+    let mut x = x + 2;
+    for (&width, (text, shade)) in widths.iter().zip(cells) {
+        if width != 0 {
+            canvas.put(x, y, text, width, shade);
+            x += width + 1;
+        }
     }
 }
 
-fn fixed_columns(canvas: &mut Canvas, rect: Rect, row: u16, values: &[(&str, u16)], color: u8) {
-    let mut x = rect.x + 2;
-    let end = rect.x + rect.width - 1;
-    for &(text, width) in values {
-        if x >= end {
+fn fit_line<'a>(parts: impl IntoIterator<Item = &'a str>, separator: &str, width: u16) -> String {
+    let mut line = String::new();
+    for part in parts {
+        let join = if line.is_empty() { "" } else { separator };
+        if line.width() + join.width() + part.width() > usize::from(width) {
             break;
         }
-        canvas.put(x, row, text, width.min(end - x), color);
-        x += width + 1;
+        line.push_str(join);
+        line.push_str(part);
     }
+    line
 }
 
 fn duration(seconds: f64) -> String {
@@ -175,12 +188,26 @@ fn duration(seconds: f64) -> String {
     }
 }
 
+fn price(cost: f64) -> String {
+    if cost <= 0.0 {
+        "$0".into()
+    } else if cost < 0.01 {
+        "<$0.01".into()
+    } else if cost < 99.995 {
+        format!("${cost:.2}")
+    } else if cost < 999.5 {
+        format!("${cost:.0}")
+    } else {
+        format!("${}", compact(cost))
+    }
+}
+
 fn money(tally: &Tally) -> String {
-    if tally.unpriced != 0 && tally.cost == 0.0 {
+    if tally.total > 0 && tally.unpriced >= tally.total {
         return "—".into();
     }
     let marker = if tally.unpriced != 0 { "≥" } else { "" };
-    format!("{marker}${:.2}", tally.cost)
+    format!("{marker}{}", price(tally.cost))
 }
 
 fn amount(tally: &Tally, metric: Metric) -> String {
@@ -198,8 +225,8 @@ fn quota(row: &Row, id: &str, now: f64) -> (String, u8) {
     if q.resets_at.is_some_and(|reset| reset <= now) {
         return ("░░░░░░░░ ?% reset".into(), DIM);
     }
-    let percent = q.used_percent;
-    let slots = (percent.clamp(0.0, 100.0) / 12.5).round() as usize;
+    let percent = q.used_percent.clamp(0.0, 100.0);
+    let slots = (percent / 12.5).round() as usize;
     let reset = q.resets_at.map_or("—".into(), |ts| duration(ts - now));
     let value = format!(
         "{}{} {:>3.0}% {reset}",
@@ -211,16 +238,17 @@ fn quota(row: &Row, id: &str, now: f64) -> (String, u8) {
         value,
         if now - q.observed_at > 3600.0 {
             DIM
-        } else if percent >= 90.0 {
+        } else if percent >= 85.0 {
             203
+        } else if percent >= 60.0 {
+            220
         } else {
-            80
+            114
         },
     )
 }
 
 fn accounts(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
-    let wide = rect.width >= 124;
     canvas.frame(
         rect,
         &format!(
@@ -229,39 +257,40 @@ fn accounts(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
             snapshot
                 .accounts
                 .iter()
-                .map(|r| r.account.running)
-                .sum::<u32>()
+                .filter(|row| row.account.running > 0)
+                .count()
         ),
     );
-    let name_width = if wide { 31 } else { 13 };
-    let spark_width = if wide { 20 } else { 8 };
-    fixed_columns(
+    let fields = [
+        ("Account", 13, 0),
+        ("Identity", 15, 7),
+        ("Plan", 8, 8),
+        ("Today", 7, 1),
+        ("Week", 7, 2),
+        ("Month", 7, 3),
+        ("All", 7, 9),
+        ("Last 24h", 24, 5),
+        ("5h quota", 18, 4),
+        ("Weekly quota", 19, 4),
+        ("Idle", 6, 6),
+        ("incl/m", 7, 6),
+        ("fresh/m", 7, 6),
+    ];
+    let widths = column_widths(&fields, rect.width, 0);
+    columns(
         canvas,
-        rect,
+        rect.x,
         rect.y + 1,
-        &[
-            ("Account", name_width),
-            ("Plan", 9),
-            ("Today", 7),
-            ("Week", 7),
-            ("Month", 7),
-            ("All", 7),
-            ("Last 24h", spark_width),
-            ("5h quota", 18),
-            ("Weekly quota", 19),
-            ("Idle", 7),
-            ("incl/m", 7),
-            ("fresh/m", 7),
-        ],
-        DIM,
+        &widths,
+        fields.map(|(title, _, _)| (title, DIM)),
     );
-    for (index, row) in snapshot
-        .accounts
-        .iter()
-        .take(usize::from(rect.height.saturating_sub(3)))
-        .enumerate()
-    {
-        let y = rect.y + 2 + index as u16;
+    let capacity = usize::from(rect.height.saturating_sub(3));
+    let visible = if snapshot.accounts.len() > capacity {
+        capacity.saturating_sub(1)
+    } else {
+        capacity
+    };
+    for (index, row) in snapshot.accounts.iter().take(visible).enumerate() {
         let account = &row.account;
         let marker = if account.running > 0 {
             "●"
@@ -274,57 +303,51 @@ fn accounts(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
             .identity
             .as_deref()
             .map(|name| if view.redact { mask(name) } else { name.into() });
-        let label = if wide {
-            format!(
-                "{marker} {:<12} {}",
-                account.label,
-                identity.as_deref().unwrap_or("")
-            )
-        } else {
-            format!("{marker} {}", account.label)
-        };
-        let width = usize::from(spark_width);
         let peak = row.hourly.iter().max().copied().unwrap_or(0).max(1);
         let spark: String = row
             .hourly
             .iter()
-            .skip(24 - width)
             .map(|t| BARS[((8.0 * *t as f64 / peak as f64).ceil() as usize).min(8)])
             .collect();
         let idle = row
             .last
             .map_or_else(|| "—".into(), |ts| duration(snapshot.now - ts));
-        let texts = [
-            (label.as_str(), name_width),
-            (account.plan.as_deref().unwrap_or("—"), 9),
-            (&amount(&row.totals.today, view.metric), 7),
-            (&amount(&row.totals.week, view.metric), 7),
-            (&amount(&row.totals.month, view.metric), 7),
-            (&amount(&row.totals.all, view.metric), 7),
-            (&spark, width as u16),
-        ];
-        fixed_columns(canvas, rect, y, &texts, color(index, view.palette));
-        let mut x = rect.x + 2 + texts.iter().map(|(_, width)| width + 1).sum::<u16>();
-        for (window, width) in [("5h", 18), ("week", 19)] {
-            if x + width >= rect.x + rect.width {
-                break;
-            }
-            let (value, shade) = quota(row, window, snapshot.now);
-            canvas.put(x, y, &value, width, shade);
-            x += width + 1;
-        }
-        let end = rect.x + rect.width - 1;
-        for (field, width) in [
-            (idle, 7),
-            (compact(row.rate.total as f64 / 5.0), 7),
-            (compact(row.rate.fresh() as f64 / 5.0), 7),
-        ] {
-            if x >= end {
-                break;
-            }
-            canvas.put(x, y, &field, width.min(end - x), BASE);
-            x += width + 1;
-        }
+        let (short_quota, short_shade) = quota(row, "5h", snapshot.now);
+        let (weekly_quota, weekly_shade) = quota(row, "week", snapshot.now);
+        let shade = color(index, view.palette);
+        columns(
+            canvas,
+            rect.x,
+            rect.y + 2 + index as u16,
+            &widths,
+            [
+                (&format!("{marker} {}", account.label), shade),
+                (identity.as_deref().unwrap_or("—"), BASE),
+                (account.plan.as_deref().unwrap_or("—"), DIM),
+                (&amount(&row.totals.today, view.metric), BASE),
+                (&amount(&row.totals.week, view.metric), BASE),
+                (&amount(&row.totals.month, view.metric), BASE),
+                (&amount(&row.totals.all, view.metric), DIM),
+                (&spark, shade),
+                (&short_quota, short_shade),
+                (&weekly_quota, weekly_shade),
+                (&idle, DIM),
+                (&compact(row.rate.total as f64 / 5.0), BASE),
+                (&compact(row.rate.fresh() as f64 / 5.0), BASE),
+            ],
+        );
+    }
+    if visible < snapshot.accounts.len() && capacity > visible {
+        canvas.put(
+            rect.x + 2,
+            rect.y + 2 + visible as u16,
+            &format!(
+                "+{} more · press a to filter",
+                snapshot.accounts.len() - visible
+            ),
+            rect.width - 4,
+            DIM,
+        );
     }
 }
 
@@ -358,68 +381,114 @@ fn timeline(
     }
     let mut series: Vec<_> = weights.into_iter().collect();
     series.sort_by(|(a, x), (b, y)| y.total_cmp(x).then_with(|| a.cmp(b)));
-    let shades = series
+    let mut shades: BTreeMap<_, _> = series
         .iter()
         .enumerate()
         .map(|(i, (key, _))| ((*key).to_owned(), color(i, view.palette)))
         .collect();
+    if view.group == Group::Account {
+        for (index, row) in snapshot.accounts.iter().enumerate() {
+            let account = &row.account;
+            let shade = color(index, view.palette);
+            if let Some(entry) = shades.get_mut(&account.label) {
+                *entry = shade;
+            } else if let Some(entry) =
+                shades.get_mut(&format!("{} [{}]", account.label, account.id))
+            {
+                *entry = shade;
+            }
+        }
+    }
     if body == 0 {
         return shades;
     }
-    let max = snapshot
+    let peak = snapshot
         .buckets
         .iter()
         .map(|bucket| bucket.total.value(view.metric))
-        .fold(0.0, f64::max)
-        .max(1.0);
-    let label = if view.metric == Metric::Cost {
-        format!("${max:.1}")
+        .fold(0.0, f64::max);
+    let scale = if peak > 0.0 {
+        8.0 * f64::from(body) / peak
     } else {
-        compact(max)
+        0.0
     };
-    canvas.put(rect.x + 2, rect.y + 1, &label, 7, DIM);
-    canvas.put(rect.x + 2, rect.y + body, "0", 7, DIM);
+    let axis_amount = |value| {
+        if view.metric == Metric::Cost {
+            price(value)
+        } else {
+            compact(value)
+        }
+    };
     let left = rect.x + 10;
     let bottom = rect.y + body;
-    let step =
-        (usize::from(rect.width.saturating_sub(12)) / snapshot.buckets.len().max(1)).max(1) as u16;
+    for offset in 1..=body {
+        canvas.put(left - 1, rect.y + offset, "│", 1, DIM);
+    }
+    for offset in [1, body / 2 + 1] {
+        let value = peak * f64::from(body - offset + 1) / f64::from(body);
+        canvas.put(rect.x + 2, rect.y + offset, &axis_amount(value), 7, DIM);
+        canvas.put(left - 1, rect.y + offset, "┤", 1, DIM);
+    }
+    canvas.put(rect.x + 2, bottom + 1, "0", 7, DIM);
+    canvas.put(left - 1, bottom + 1, "└", 1, DIM);
+    let plot_width = usize::from(rect.width - 11);
+    let count = snapshot.buckets.len().max(1);
+    let step = (plot_width / count).max(1);
+    let right = rect.x + rect.width - 1;
+    let mut selected_label = None;
     for (index, bucket) in snapshot.buckets.iter().enumerate() {
-        let x = left + (index as u16).saturating_mul(step);
-        if x + 1 >= rect.x + rect.width {
+        let start = (index * plot_width / count).max(index);
+        let end = ((index + 1) * plot_width / count).max(index + 1);
+        let x = left + start as u16;
+        let bar_width = (end - start - 1).clamp(1, 7) as u16;
+        if x >= right {
             break;
         }
-        let scale = 8.0 * f64::from(body) / max;
-        let mut previous = 0.0;
+        let mut top = 0.0;
+        let mut cells = vec![(0.0, DIM, false); usize::from(body)];
         for &(name, _) in &series {
             let Some(tally) = bucket.groups.get(name) else {
                 continue;
             };
             let value = tally.value(view.metric);
-            let start = (previous * scale).round() as usize;
-            previous += value;
-            let end = ((previous * scale).round() as usize).min(usize::from(body) * 8);
-            for unit in start / 8..end.div_ceil(8) {
-                let level = (end - unit * 8).min(8);
-                let mut symbol = BARS[level];
-                let unsplit = (tally.usage.unsplit as f64 * scale).round() as usize;
-                if view.metric == Metric::Total
-                    && tally.usage.unsplit > 0
-                    && end.saturating_sub(unit * 8) <= unsplit + 7
-                {
-                    symbol = '▒';
+            let retained = if view.metric == Metric::Total {
+                tally.usage.unsplit as f64
+            } else {
+                0.0
+            };
+            for (size, hatch) in [(value - retained, false), (retained, true)] {
+                if size > 0.0 {
+                    let end = (top + size * scale).min(f64::from(body) * 8.0);
+                    let first = (top / 8.0).floor() as usize;
+                    let last = (end / 8.0).ceil() as usize;
+                    for (row, cell) in cells.iter_mut().enumerate().take(last).skip(first) {
+                        let start = row as f64 * 8.0;
+                        let overlap = end.min(start + 8.0) - top.max(start);
+                        if overlap > cell.0 {
+                            *cell = (overlap, shades[name], hatch);
+                        }
+                    }
+                    top = end;
                 }
-                canvas.put(
-                    x,
-                    bottom - unit as u16,
-                    &symbol
-                        .to_string()
-                        .repeat(usize::from(step.min(3).saturating_sub(1).max(1))),
-                    step.min(3),
-                    shades[name],
-                );
             }
         }
-        if view.metric != Metric::Total && bucket.total.usage.unsplit > 0 {
+        let rows = ((top / 8.0).ceil() as u16).min(body);
+        for (row, (_, shade, hatch)) in (0..rows).zip(cells) {
+            let start = f64::from(row) * 8.0;
+            let level = (top - start).round().clamp(1.0, 8.0) as usize;
+            let symbol = if hatch { '▒' } else { BARS[level] };
+            canvas.put(
+                x,
+                bottom - row,
+                &symbol.to_string().repeat(usize::from(bar_width)),
+                bar_width,
+                shade,
+            );
+        }
+        if rows == 0
+            && (bucket.total.usage.unsplit > 0
+                || (view.metric == Metric::Cost && bucket.total.unpriced > 0))
+        {
             canvas.put(x, bottom, "░", 1, DIM);
         }
         let date = match view.period {
@@ -427,34 +496,83 @@ fn timeline(
             Period::Week => format!("W{:02}", bucket.start.iso_week_date().week()),
             Period::Month => bucket.start.strftime("%b").to_string(),
         };
-        let selected = snapshot.selected == index;
-        if step >= 3 || index % 3 == 0 || selected {
+        if snapshot.selected == index {
+            selected_label = Some((x, date, rows));
+        } else if (snapshot.buckets.len() - 1 - index)
+            .is_multiple_of((date.len() + 1).div_ceil(step))
+        {
             canvas.put(
                 x,
                 bottom + 1,
                 &date,
-                step.max(2).min(rect.x + rect.width - 1 - x),
-                if selected { 220 } else { DIM },
+                (right - x).min(date.len() as u16),
+                DIM,
             );
         }
-        let reuse = BARS[((bucket.cache_share * 8.0).ceil() as usize).min(8)];
-        canvas.put(x, bottom + 2, &reuse.to_string(), 1, DIM);
+        if bucket.total.calls > 0 {
+            let reuse = BARS[((bucket.cache_share * 8.0).ceil() as usize).min(8)];
+            canvas.put(
+                x,
+                bottom + 2,
+                &reuse.to_string().repeat(usize::from(bar_width)),
+                bar_width,
+                80,
+            );
+        }
+    }
+    if let Some((x, date, rows)) = selected_label {
+        canvas.put(
+            x,
+            bottom + 1,
+            &date,
+            (right - x).min(date.len() as u16),
+            220,
+        );
+        let selected = &snapshot.buckets[snapshot.selected].total;
+        if selected.value(view.metric) > 0.0
+            || (view.metric == Metric::Cost && selected.unpriced > 0)
+        {
+            let value = amount(selected, view.metric);
+            let x = x.min(right - value.width() as u16);
+            canvas.put(
+                x,
+                bottom - rows.min(body - 1),
+                &value,
+                value.width() as u16,
+                220,
+            );
+        }
     }
     canvas.put(rect.x + 2, bottom + 2, "cache%", 7, DIM);
     let mut x = rect.x + 2;
-    for (name, value) in series {
-        if value == 0.0 || x >= rect.x + rect.width - 2 {
-            continue;
-        }
-        let text = format!("■ {name}");
-        let width = text.chars().count().min(24) as u16;
-        canvas.put(
-            x,
-            bottom + 3,
-            &text,
-            width.min(rect.x + rect.width - 2 - x),
-            shades[name],
-        );
+    let retained = snapshot
+        .buckets
+        .iter()
+        .any(|bucket| bucket.total.usage.unsplit > 0);
+    let unpriced = view.metric == Metric::Cost
+        && snapshot
+            .buckets
+            .iter()
+            .any(|bucket| bucket.total.unpriced > 0);
+    let legend = series
+        .into_iter()
+        .filter(|(_, value)| *value > 0.0)
+        .map(|(name, _)| (format!("■ {name}"), shades[name]))
+        .chain(
+            retained.then_some((
+                if view.metric == Metric::Total {
+                    "▒ retained daily total (split unknown)"
+                } else {
+                    "░ retained daily total (total view only)"
+                }
+                .into(),
+                DIM,
+            )),
+        )
+        .chain(unpriced.then_some(("░ unpriced usage".into(), DIM)));
+    for (label, shade) in legend {
+        let width = label.width().min(usize::from(right.saturating_sub(x))) as u16;
+        canvas.put(x, bottom + 3, &label, width, shade);
         x += width + 2;
     }
     shades
@@ -477,57 +595,99 @@ fn breakdown(
             selected.cache_share * 100.0
         ),
     );
+    let fields = [
+        (view.detail.name(), 12, 0),
+        ("Route / Time", 13, 6),
+        ("Calls", 5, 3),
+        ("Input", 6, 4),
+        ("Cache R", 7, 2),
+        ("Cache W", 7, 5),
+        ("Output", 6, 1),
+        ("Total", 7, 0),
+        ("Cost", 7, 2),
+        ("Share", 13, 2),
+    ];
+    let widths = column_widths(&fields, rect.width, 0);
     columns(
         canvas,
-        rect,
+        rect.x,
         rect.y + 1,
-        &[
-            (view.detail.name(), 18),
-            ("Route / Time", 13),
-            ("Calls", 6),
-            ("Input", 6),
-            ("Cache R", 7),
-            ("Cache W", 7),
-            ("Output", 6),
-            ("Total", 7),
-            ("Cost", 8),
-            ("Share", 6),
-        ],
-        DIM,
+        &widths,
+        fields.map(|(title, _, _)| (title, DIM)),
     );
-    for (i, row) in snapshot
+    if snapshot.breakdown.is_empty() {
+        canvas.put(
+            rect.x + 2,
+            rect.y + 2,
+            "no usage in this bucket",
+            rect.width - 4,
+            DIM,
+        );
+        return;
+    }
+    let whole = selected.total.value(view.metric);
+    let summary = format!("Σ {} rows", snapshot.breakdown.len());
+    let rows = snapshot
         .breakdown
         .iter()
-        .take(rect.height.saturating_sub(3) as usize)
+        .take(usize::from(rect.height - 4))
         .enumerate()
-    {
-        let tally = &row.tally;
+        .map(|(index, row)| {
+            let shade = if view.group == view.detail {
+                shades.get(&row.name).copied().unwrap_or(BASE)
+            } else if view.detail == Group::Model && view.group == Group::Backend {
+                shades.get(&row.extra).copied().unwrap_or(BASE)
+            } else {
+                BASE
+            };
+            (
+                rect.y + 2 + index as u16,
+                row.name.as_str(),
+                row.extra.as_str(),
+                &row.tally,
+                Some(if whole == 0.0 {
+                    0.0
+                } else {
+                    row.tally.value(view.metric) / whole
+                }),
+                shade,
+            )
+        });
+    for (y, name, extra, tally, share, shade) in rows.chain(std::iter::once((
+        rect.y + rect.height - 2,
+        summary.as_str(),
+        "",
+        &selected.total,
+        None,
+        BRIGHT,
+    ))) {
         let u = tally.usage;
-        let share = tally.value(view.metric) / selected.total.value(view.metric).max(1e-12);
-        let shade = if view.group == view.detail {
-            shades.get(&row.name).copied().unwrap_or(BASE)
-        } else if view.detail == Group::Model && view.group == Group::Backend {
-            shades.get(&row.extra).copied().unwrap_or(BASE)
-        } else {
-            BASE
-        };
+        let share = share.map_or_else(String::new, |share| {
+            let filled = (share.clamp(0.0, 1.0) * 8.0).round() as usize;
+            format!(
+                "{}{} {:.0}%",
+                "█".repeat(filled),
+                "░".repeat(8 - filled),
+                share * 100.0
+            )
+        });
         columns(
             canvas,
-            rect,
-            rect.y + 2 + i as u16,
-            &[
-                (&row.name, 18),
-                (&row.extra, 13),
-                (&tally.calls.to_string(), 6),
-                (&compact(u.input as f64), 6),
-                (&compact(u.cache_read as f64), 7),
-                (&compact(u.cache_write as f64), 7),
-                (&compact(u.output as f64), 6),
-                (&compact(tally.total as f64), 7),
-                (&money(tally), 8),
-                (&format!("{:.0}%", share * 100.0), 6),
+            rect.x,
+            y,
+            &widths,
+            [
+                (name, shade),
+                (extra, DIM),
+                (&compact(tally.calls as f64), DIM),
+                (&compact(u.input as f64), shade),
+                (&compact(u.cache_read as f64), shade),
+                (&compact(u.cache_write as f64), shade),
+                (&compact(u.output as f64), shade),
+                (&compact(tally.total as f64), 220),
+                (&money(tally), shade),
+                (&share, shade),
             ],
-            shade,
         );
     }
 }
@@ -566,67 +726,92 @@ fn activity(canvas: &mut Canvas, rect: Rect, snapshot: &Snapshot, view: &View) {
                 })
                 .collect::<Vec<_>>()
                 .join(step);
-            columns(
-                canvas,
-                rect,
-                rect.y + 2 + day as u16,
-                &[
-                    (["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day], 3),
-                    (&values, rect.width - 7),
-                ],
+            let y = rect.y + 2 + day as u16;
+            canvas.put(
+                rect.x + 2,
+                y,
+                ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day],
+                3,
                 80,
             );
+            canvas.put(rect.x + 6, y, &values, rect.width - 7, 80);
         }
     } else {
         canvas.frame(rect, "Live feed · newest first");
+        let fields = [
+            ("Time", 8, 0),
+            ("Account", 11, 1),
+            ("Model", 14, 2),
+            ("Project", 12, 5),
+            ("Input", 6, 4),
+            ("Cache", 6, 3),
+            ("Output", 6, 3),
+            ("Total", 7, 0),
+        ];
+        let widths = column_widths(&fields, rect.width, 2);
         columns(
             canvas,
-            rect,
+            rect.x,
             rect.y + 1,
-            &[
-                ("Time", 8),
-                ("Model", 16),
-                ("Project", 13),
-                ("Input", 7),
-                ("Cache", 7),
-                ("Output", 7),
-                ("Total", 7),
-            ],
-            DIM,
+            &widths,
+            fields.map(|(title, _, _)| (title, DIM)),
         );
+        if snapshot.recent.is_empty() {
+            canvas.put(
+                rect.x + 2,
+                rect.y + 2,
+                "waiting for the first request…",
+                rect.width - 4,
+                DIM,
+            );
+        }
+        let accounts: BTreeMap<_, _> = snapshot
+            .accounts
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                (
+                    row.account.id.as_str(),
+                    (row.account.label.as_str(), color(index, view.palette)),
+                )
+            })
+            .collect();
         for (i, event) in snapshot
             .recent
             .iter()
-            .take(rect.height.saturating_sub(3) as usize)
+            .take(usize::from(rect.height - 3))
             .enumerate()
         {
-            let clock = date_time(event.ts)
+            let age = snapshot.now - event.ts;
+            let moment = date_time(event.ts)
                 .unwrap()
-                .to_zoned_datetime(snapshot.tz.clone())
-                .strftime("%H:%M:%S")
+                .to_zoned_datetime(snapshot.tz.clone());
+            let stamp = moment
+                .strftime(if age < 86_400.0 { "%H:%M:%S" } else { "%d %b" })
                 .to_string();
+            let (label, shade) = accounts
+                .get(event.account.as_str())
+                .copied()
+                .unwrap_or((&event.account, DIM));
             let u = event.usage;
             columns(
                 canvas,
-                rect,
+                rect.x,
                 rect.y + 2 + i as u16,
-                &[
-                    (&clock, 8),
-                    (&event.model, 16),
-                    (snapshot.recent_projects[&event.project].as_str(), 13),
-                    (&compact(u.input as f64), 7),
+                &widths,
+                [
+                    (&stamp, if age < 20.0 { 80 } else { DIM }),
+                    (label, shade),
+                    (&event.model, BASE),
+                    (snapshot.recent_projects[&event.project].as_str(), DIM),
+                    (&compact(u.input as f64), BASE),
                     (
                         &compact(u.cache_read.saturating_add(u.cache_write) as f64),
-                        7,
+                        DIM,
                     ),
-                    (&compact(u.output as f64), 7),
-                    (&compact(u.total() as f64), 7),
+                    (&compact(u.output as f64), BASE),
+                    (&compact(u.total() as f64), 220),
                 ],
-                if snapshot.now - event.ts < 20.0 {
-                    80
-                } else {
-                    BASE
-                },
             );
         }
     }
@@ -661,17 +846,6 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
         .unwrap()
         .to_zoned_datetime(snapshot.tz.clone())
         .strftime("%a %d %b %H:%M:%S");
-    let summary = format!(
-        "◆ tokenUsage2 {}  {}    Today {}  ·  Week {}  ·  Month {}  ·  All {}    {}/min incl cache · {}/min fresh · 5m avg",
-        env!("CARGO_PKG_VERSION"),
-        display.mode,
-        amount(&snapshot.totals.today, view.metric),
-        amount(&snapshot.totals.week, view.metric),
-        amount(&snapshot.totals.month, view.metric),
-        amount(&snapshot.totals.all, view.metric),
-        compact(snapshot.rate.total as f64 / 5.0),
-        compact(snapshot.rate.fresh() as f64 / 5.0)
-    );
     let clock = clock.to_string();
     let clock_width = clock.len() as u16;
     let show_clock = width > 125 && display.providers.is_empty();
@@ -691,17 +865,29 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
         let x = width - badges + index as u16 * 11;
         canvas.put(x, 0, &format!("{marker} {}", status.provider), 10, shade);
     }
-    canvas.put(
-        1,
-        0,
-        &summary,
-        if show_clock {
-            width - clock_width - 3
-        } else {
-            width - badges - 2
-        },
-        45,
-    );
+    let summary_width = if show_clock {
+        width - clock_width - 3
+    } else {
+        width - badges - 2
+    };
+    let summary = [
+        format!(
+            "◆ tokenUsage2 {}  {}",
+            env!("CARGO_PKG_VERSION"),
+            display.mode
+        ),
+        format!("Today {}", amount(&snapshot.totals.today, view.metric)),
+        format!("Week {}", amount(&snapshot.totals.week, view.metric)),
+        format!("Month {}", amount(&snapshot.totals.month, view.metric)),
+        format!("All {}", amount(&snapshot.totals.all, view.metric)),
+        format!(
+            "{}/min incl cache · {}/min fresh · 5m avg",
+            compact(snapshot.rate.total as f64 / 5.0),
+            compact(snapshot.rate.fresh() as f64 / 5.0)
+        ),
+    ];
+    let summary = fit_line(summary.iter().map(String::as_str), " · ", summary_width);
+    canvas.put(1, 0, &summary, summary_width, 45);
     if show_clock {
         canvas.put(width - clock_width - 1, 0, &clock, clock_width, DIM);
     }
@@ -722,8 +908,8 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
         };
         let shades = timeline(&mut canvas, Rect::new(0, y, width, tall), snapshot, view);
         if available > tall {
-            let split = if width >= 102 {
-                width * 57 / 100
+            let split = if width >= 120 {
+                width * 55 / 100
             } else {
                 width
             };
@@ -754,8 +940,38 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
         .first()
         .filter(|_| view.account.is_some())
         .map(|row| row.account.identity.as_deref().unwrap_or(""));
-    let footer = filtered.map_or_else(|| "q quit   d/w/m period   ←/→ select   g group   b breakdown   v metric   a account   h heatmap   s sources   ? help".into(),
-        |identity| format!("{}   ·   Esc overlays   a accounts   ? help", if view.redact { mask(identity) } else { identity.into() }));
+    let footer = filtered.map_or_else(
+        || {
+            fit_line(
+                [
+                    "q quit",
+                    "? help",
+                    "d/w/m period",
+                    "←/→ select",
+                    "g group",
+                    "b breakdown",
+                    "v metric",
+                    "a account",
+                    "h heatmap",
+                    "s sources",
+                ],
+                "   ",
+                width - 2,
+            )
+        },
+        |identity| {
+            let identity = if view.redact {
+                mask(identity)
+            } else {
+                identity.into()
+            };
+            fit_line(
+                ["Esc overlays", "a accounts", "? help", &identity],
+                "   ",
+                width - 2,
+            )
+        },
+    );
     canvas.put(1, height - 1, &footer, width - 2, DIM);
     canvas.finish()
 }

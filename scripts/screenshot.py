@@ -6,6 +6,7 @@
 
 import argparse
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -68,28 +69,41 @@ def ansi_html(frame):
     return "".join(output)
 
 
-def capture(binary, output):
+def capture(binary, output, *, width=WIDTH, height=HEIGHT, fixture=None):
     browser = shutil.which("chromium") or shutil.which("google-chrome")
     if browser is None:
         raise SystemExit("Install Chromium or Chrome to capture screenshots")
+    flags = ["--demo"] if fixture is None else ["--home", str(fixture), "--no-archive"]
+    env = None
+    if fixture is not None:
+        env = {
+            **os.environ,
+            "HOME": str(fixture),
+            "XDG_CONFIG_HOME": str(fixture / ".config"),
+            "XDG_DATA_HOME": str(fixture / ".local/share"),
+            "XDG_STATE_HOME": str(fixture / ".local/state"),
+        }
+        for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+            env.pop(variable, None)
     frame = subprocess.check_output(
         [
             str(binary.resolve()),
-            "--demo",
+            *flags,
             "--once",
             "--redact",
             "--theme",
             "midnight",
             "--width",
-            str(WIDTH),
+            str(width),
             "--height",
-            str(HEIGHT),
+            str(height),
             "--tz",
-            "Europe/Berlin",
+            "Europe/Berlin" if fixture is None else "UTC",
             "--color",
             "always",
         ],
         text=True,
+        env=env,
     )
     document = (
         "<!doctype html><meta charset=utf-8>"
@@ -111,7 +125,7 @@ def capture(binary, output):
                 "--hide-scrollbars",
                 "--disable-background-networking",
                 "--log-level=3",
-                f"--window-size={WIDTH * 843 // 100 + 32},{HEIGHT * 17 + 32}",
+                f"--window-size={width * 843 // 100 + 32},{height * 17 + 32}",
                 f"--user-data-dir={scratch}/chromium",
                 f"--screenshot={output}",
                 path.as_uri(),

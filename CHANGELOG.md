@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.11
+
+Drain pending terminal output before waiting for the dashboard to quit in the
+interactive test, including on macOS.
+
 ## 0.4.10
 
 Isolate the interactive test from the caller's terminal and check resize in

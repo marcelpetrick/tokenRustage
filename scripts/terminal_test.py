@@ -19,20 +19,30 @@ import time
 from pathlib import Path
 
 
+def read_terminal(terminal, deadline):
+    while time.monotonic() < deadline:
+        timeout = max(0, deadline - time.monotonic())
+        if not select.select([terminal], [], [], timeout)[0]:
+            return
+        try:
+            chunk = os.read(terminal, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                return
+            raise
+        if not chunk:
+            return
+        yield chunk
+
+
 def expect(terminal, label, timeout=5.0):
     """Wait for a complete UTF-8 marker without depending on frame timing."""
-    deadline = time.monotonic() + timeout
     seen = bytearray()
-    while time.monotonic() < deadline:
-        if select.select([terminal], [], [], max(0, deadline - time.monotonic()))[0]:
-            try:
-                seen.extend(os.read(terminal, 65536))
-            except OSError as error:
-                if error.errno == errno.EIO:
-                    break
-                raise
-            if label.encode() in seen:
-                return
+    marker = label.encode()
+    for chunk in read_terminal(terminal, time.monotonic() + timeout):
+        seen.extend(chunk)
+        if marker in seen:
+            return
     raise AssertionError(f"Missing {label!r} in terminal output: {seen[-1000:]!r}")
 
 
@@ -112,7 +122,11 @@ def exercise(binary, home):
         child.send_signal(signal.SIGWINCH)
         expect(master, "Live feed")
         os.write(master, b"q")
-        if child.wait(timeout=5) != 0:
+        deadline = time.monotonic() + 5.0
+        # Finish reading the restored frame so the child can process q and exit.
+        for _ in read_terminal(master, deadline):
+            pass
+        if child.wait(timeout=max(0, deadline - time.monotonic())) != 0:
             raise AssertionError("Dashboard failed to quit cleanly")
     finally:
         if child.poll() is None:

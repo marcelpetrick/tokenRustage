@@ -151,10 +151,20 @@ pub fn parse(endpoint: Endpoint, body: &Value, time: f64) -> Status {
 pub fn fetch(endpoint: Endpoint, timeout: Duration) -> Status {
     let time = now();
     let action = || -> Result<Value> {
+        #[allow(
+            deprecated,
+            reason = "Preserve the ring backend and existing native build requirements"
+        )]
+        let crypto = rustls::crypto::ring::default_provider();
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .max_redirects(0)
             .proxy(None)
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .unversioned_rustls_crypto_provider(crypto.into())
+                    .build(),
+            )
             .build()
             .new_agent();
         let reply = agent

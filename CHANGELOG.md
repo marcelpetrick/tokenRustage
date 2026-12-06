@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.15
+
+Update memchr, serde_json, ureq and the coverage tool to their current stable
+releases. Keep the existing rustls ring provider for the status client.
+
 ## 0.4.14
 
 Keep quota columns aligned in compact terminals, restore account names and

@@ -15,7 +15,7 @@ jobs:
       - run: python -m pip install ruff==0.17.6
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy,llvm-tools-preview
       - run: rustup override set 1.100.1
-      - run: cargo install cargo-llvm-cov --locked --version 0.9.3
+      - run: cargo install cargo-llvm-cov --locked --version 0.9.4
       - name: Install ShellCheck v0.12.0
         run: |
           archive="$RUNNER_TEMP/shellcheck.tar.xz"

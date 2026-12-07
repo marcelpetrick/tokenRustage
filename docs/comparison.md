@@ -130,6 +130,6 @@ this comparison.
 | Visual and interaction parity | The matched screenshots highlight remaining layout and palette differences. The Rust PTY replay covers navigation, overlays, resize, reset and CSV export. A frame-by-frame interactive comparison across both tools remains unverified. |
 | Broader data and performance evidence | The compatibility replay covers synthetic inputs from all three tools and archive exchange. The performance benchmark measures one Claude workload. Interactive latency and performance on large mixed-tool archives remain unmeasured. |
 | Target hardware | Native runners cover Linux AMD64 and ARM64, macOS ARM64 and Windows Server 2022 x64. Intel macOS, desktop Windows 10 and 11, and physical embedded Linux hardware remain unverified. Linux `/proc` session discovery is unavailable on macOS and Windows. |
-| Test strength | Rust v0.4.16 covers all 4,534 LLVM-measured lines on Linux. Focused mutation testing caught six changes, including an inverted schema migration guard. A seventh change retried a failed CSV export until the test timed out. A repository-wide mutation score is unavailable. |
+| Test strength | Rust v0.4.17 covers all 4,534 LLVM-measured lines on Linux. Focused mutation testing caught six changes, including an inverted schema migration guard. A seventh change retried a failed CSV export until the test timed out. A repository-wide mutation score is unavailable. |
 
 Platform limits and release evidence are recorded in [validation.md](validation.md).

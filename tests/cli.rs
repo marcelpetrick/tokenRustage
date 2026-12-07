@@ -17,12 +17,34 @@ fn reports_package_version() {
 }
 
 fn run(args: &[&str]) -> std::process::Output {
+    run_with_env(args, &[])
+}
+
+fn run_with_env(args: &[&str], environment: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tokenusage2"));
-    command.env_clear().args(args);
+    command
+        .env_clear()
+        .envs(environment.iter().copied())
+        .args(args);
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
     command.output().unwrap()
+}
+
+#[test]
+fn no_color_selects_a_plain_default_theme() {
+    let args = [
+        "--demo", "--once", "--color", "always", "--width", "80", "--height", "28",
+    ];
+    let styled = output(&args);
+    assert!(styled.contains('\x1b'));
+
+    let plain = run_with_env(&args, &[("NO_COLOR", "1")]);
+    assert!(plain.status.success());
+    let plain = String::from_utf8(plain.stdout).unwrap();
+    assert!(plain.contains("Timeline"));
+    assert!(!plain.contains('\x1b'));
 }
 
 fn output(args: &[&str]) -> String {

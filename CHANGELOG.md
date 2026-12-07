@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.17
+
+Test the `NO_COLOR` behavior with an explicit environment so the coverage result
+is independent of the shell that runs the pipeline.
+Update serde_json to 1.0.157 for RUSTSEC-2026-0649.
+
 ## 0.4.16
 
 Require 100% Rust line coverage on Linux. Add regression tests for archive

@@ -189,3 +189,25 @@ fn fetch_enforces_the_body_limit_and_recovers_from_http_and_json_errors() {
         assert_eq!(status.detail, expected);
     }
 }
+
+#[test]
+fn fetch_reports_an_interrupted_response_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        accept_request(&mut socket);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{")
+            .unwrap();
+    });
+    let endpoint = Endpoint {
+        url: Box::leak(uri.into_boxed_str()),
+        ..ENDPOINTS[0]
+    };
+    assert_eq!(
+        fetch(endpoint, Duration::from_secs(2)).detail,
+        "status response read failed"
+    );
+    server.join().unwrap();
+}

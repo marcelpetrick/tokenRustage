@@ -103,9 +103,16 @@ pub struct Projects {
     labels: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
+#[path = "../tests/support/projects.rs"]
+mod tests;
+
 impl Projects {
     pub fn new<'a>(input: impl IntoIterator<Item = &'a str>, temporary: &Path) -> Self {
-        let paths: BTreeSet<_> = input.into_iter().collect();
+        Self::from_paths(input.into_iter().collect(), temporary)
+    }
+
+    fn from_paths(paths: BTreeSet<&str>, temporary: &Path) -> Self {
         let mut candidates = BTreeMap::<_, BTreeSet<_>>::new();
         for raw in &paths {
             let path = Path::new(raw);

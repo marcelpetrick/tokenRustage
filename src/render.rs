@@ -372,7 +372,7 @@ fn timeline(
             view.metric.name()
         ),
     );
-    let body = rect.height.saturating_sub(5);
+    let body = rect.height - 5;
     let mut weights = BTreeMap::new();
     for bucket in &snapshot.buckets {
         for (name, tally) in &bucket.groups {
@@ -398,9 +398,6 @@ fn timeline(
                 *entry = shade;
             }
         }
-    }
-    if body == 0 {
-        return shades;
     }
     let peak = snapshot
         .buckets
@@ -974,4 +971,52 @@ pub fn render(snapshot: &Snapshot, view: &View, display: Display<'_>) -> String 
     );
     canvas.put(1, height - 1, &footer, width - 2, DIM);
     canvas.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{demo, discovery::Alerts, pricing::Pricing};
+    use jiff::tz::TimeZone;
+
+    #[test]
+    fn canvas_ignores_outside_text_and_frames_without_room_for_borders() {
+        let mut canvas = Canvas::new(8, 3, Theme::Plain);
+        canvas.put(7, 0, "edit", 0, BRIGHT);
+        canvas.put(8, 1, "edit", 4, BRIGHT);
+        canvas.put(0, 3, "edit", 4, BRIGHT);
+        canvas.frame(Rect::new(0, 0, 3, 3), "narrow");
+        canvas.frame(Rect::new(0, 0, 8, 1), "short");
+        canvas.put(7, 2, "edit", 4, BRIGHT);
+        assert_eq!(canvas.finish(), "        \n        \n       e\n");
+    }
+
+    #[test]
+    fn timeline_orders_equal_usage_by_series_label() {
+        let now = 1_774_785_600.0;
+        let view = View {
+            theme: Theme::Plain,
+            ..View::default()
+        };
+        let mut snapshot = demo::dataset(now).snapshot(
+            &view,
+            now,
+            &TimeZone::UTC,
+            Some(14),
+            &Pricing::default(),
+            &Alerts::default(),
+        );
+        for bucket in &mut snapshot.buckets {
+            let tally = bucket.total.clone();
+            bucket.groups = [("alpha".into(), tally.clone()), ("beta".into(), tally)].into();
+        }
+        let mut canvas = Canvas::new(100, 12, view.theme);
+        let shades = timeline(&mut canvas, Rect::new(0, 0, 100, 12), &snapshot, &view);
+        assert_eq!(shades.get("alpha"), Some(&COLORS[0]));
+        assert_eq!(shades.get("beta"), Some(&COLORS[1]));
+        let frame = canvas.finish();
+        assert!(frame.contains("Timeline · day · account"));
+        assert!(frame.contains("■ alpha"));
+        assert!(frame.contains("■ beta"));
+    }
 }

@@ -36,8 +36,8 @@ pub(crate) struct ArchiveState {
 
 impl Archive {
     pub fn open(path: Option<&Path>) -> Result<Self> {
-        let open = || -> Result<Connection> {
-            if let Some(path) = path {
+        let mut connection = if let Some(path) = path {
+            let open = || -> Result<Connection> {
                 if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
                     private_directory(parent)?;
                 }
@@ -58,21 +58,15 @@ impl Archive {
                 let connection = Connection::open(path)?;
                 connection.busy_timeout(Duration::from_secs(30))?;
                 Ok(connection)
-            } else {
-                Ok(Connection::open_in_memory()?)
-            }
+            };
+            open().with_context(|| format!("archive {} cannot be opened", path.display()))?
+        } else {
+            Connection::open_in_memory().context("in-memory archive")?
         };
-        let mut connection = open().with_context(|| {
-            path.map_or("in-memory archive".into(), |path| {
-                format!("archive {} cannot be opened", path.display())
-            })
-        })?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let foreign: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type IN ('table','view')
-             AND name NOT IN ('meta','files','events','quotas','accounts','copies') AND name NOT LIKE 'sqlite_%')",
-            [], |r| r.get(0),
-        )?;
+        let schema_check = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type IN ('table','view')
+            AND name NOT IN ('meta','files','events','quotas','accounts','copies') AND name NOT LIKE 'sqlite_%')";
+        let foreign: bool = tx.query_row(schema_check, [], |row| row.get(0))?;
         if foreign {
             bail!("archive path refers to a different SQLite database");
         }
@@ -81,9 +75,7 @@ impl Archive {
         )?;
         if let Some(raw) = meta(&tx, "schema")? {
             let from = validate_version(&tx, &raw)?;
-            if from < SCHEMA_VERSION {
-                migrate(&tx, from)?;
-            }
+            migrate(&tx, from)?;
         }
         tx.execute_batch(include_str!("schema.sql"))?;
         set_meta(&tx, "schema", "7")?;
@@ -150,7 +142,7 @@ impl Archive {
 
     pub fn quotas(&self) -> Result<Vec<Quota>> {
         let mut statement = self.connection.prepare("SELECT account, window, used_percent, resets_at, observed_at, source, plan FROM quotas ORDER BY account, window")?;
-        let rows = statement.query_map([], |row| {
+        let quota = |row: &rusqlite::Row<'_>| {
             Ok(Quota {
                 account: row.get(0)?,
                 window: row.get(1)?,
@@ -160,7 +152,8 @@ impl Archive {
                 source: row.get(5)?,
                 plan: row.get(6)?,
             })
-        })?;
+        };
+        let rows = statement.query_map([], quota)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -210,13 +203,14 @@ pub(crate) fn merge_spellings(conn: &Connection, current: &[Account]) -> Result<
         })
         .collect();
     let mut statement = conn.prepare_cached("SELECT id,tool,home FROM accounts")?;
-    let rows = statement.query_map([], |row| {
+    let account_path = |row: &rusqlite::Row<'_>| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             PathBuf::from(row.get::<_, String>(2)?),
         ))
-    })?;
+    };
+    let rows = statement.query_map([], account_path)?;
     let mut changes = Vec::new();
     for row in rows {
         let (old, tool, home) = row?;

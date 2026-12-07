@@ -102,6 +102,15 @@ fn discovery_precedence_identities_and_processes() {
         "proc/17/environ",
         b"ANTHROPIC_BASE_URL=http://localhost:5000\0",
     );
+    file(home, "proc/18/comm", "node\n");
+    file(home, "proc/18/cmdline", b"node\0example.js\0");
+    file(home, "proc/20/cmdline", b"codex\0");
+    file(home, "proc/19/comm", "claude\n");
+    file(
+        home,
+        "proc/19/environ",
+        b"CLAUDE_CONFIG_DIR=~/missing-live\0ANTHROPIC_BASE_URL=http://localhost:5001\0ANTHROPIC_MODEL=env-model\0",
+    );
 
     fs::create_dir_all(home.join("proc/no-pid")).unwrap();
     #[cfg(unix)]
@@ -144,7 +153,13 @@ enabled = true
     assert_eq!(get("claude").running, 3);
     assert_eq!(get("opencode").running, 1);
     assert_eq!(get("work").running, 0);
-    assert_eq!(found.hints.len(), 2);
+    assert_eq!(found.hints.len(), 3);
+    assert!(
+        found
+            .hints
+            .iter()
+            .any(|hint| hint.models.contains("env-model"))
+    );
     assert_eq!(get("private").running, 1);
     assert_eq!(get("claude-xdg").identity.as_deref(), Some("API key"));
     assert_eq!(get("opencode-2").tool, Tool::Opencode);
@@ -168,14 +183,27 @@ enabled = true
             .count(),
         1
     );
+    file(home, "launcher.rc", "OTHER=1\nCODEX_HOME=~/fish-code\n");
     fs::write(
         &config_file,
-        "[discovery]\nscan_home = false\nrc_files = []",
+        "[discovery]\nscan_home = false\nrc_files = ['~/launcher.rc']",
     )
     .unwrap();
     let cfg = load_config(Some(&config_file), &paths).unwrap();
     let found = discover(&paths, &env, &cfg, &home.join("empty-proc"));
     assert!(!found.accounts.iter().any(|a| a.label == "claude-extra"));
+    assert!(
+        found
+            .accounts
+            .iter()
+            .any(|a| a.label == "fish-code" && a.origin == "rc:launcher.rc")
+    );
+    let missing = Paths::new(home.join("missing-home"), &Env::new());
+    assert!(
+        discover(&missing, &Env::new(), &cfg, &home.join("empty-proc"))
+            .accounts
+            .is_empty()
+    );
 }
 
 #[test]

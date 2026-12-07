@@ -413,19 +413,7 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     if args.csv {
         snapshot.write_csv(&view, stdout, false)?;
     } else if args.json {
-        serde_json::to_writer_pretty(
-            &mut stdout,
-            &snapshot.json(
-                &view,
-                &runtime
-                    .providers
-                    .statuses()
-                    .iter()
-                    .map(|status| status.json(&tz))
-                    .collect::<Vec<_>>(),
-            ),
-        )?;
-        writeln!(stdout)?;
+        write_json(stdout, &snapshot, &view, runtime.providers.statuses())?;
     } else {
         let color =
             args.color == Color::Always || (args.color == Color::Auto && stdout.is_terminal());
@@ -453,3 +441,22 @@ pub fn run(args: Args, env: Env) -> Result<()> {
     }
     Ok(())
 }
+
+fn write_json(
+    mut out: impl Write,
+    snapshot: &crate::snapshot::Snapshot,
+    view: &View,
+    statuses: &[crate::provider::Status],
+) -> Result<()> {
+    let statuses: Vec<_> = statuses
+        .iter()
+        .map(|status| status.json(&snapshot.tz))
+        .collect();
+    serde_json::to_writer_pretty(&mut out, &snapshot.json(view, &statuses))?;
+    writeln!(out)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../tests/support/app.rs"]
+mod tests;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.16
+
+Require 100% Rust line coverage on Linux. Add regression tests for archive
+migration and recovery, failed I/O, source discovery, rendering and terminal
+interactions.
+
 ## 0.4.15
 
 Update memchr, serde_json, ureq and the coverage tool to their current stable

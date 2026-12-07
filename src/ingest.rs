@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
@@ -344,19 +344,13 @@ fn backfill(conn: &Connection, account: &Account, report: &mut Scan) -> Result<(
     };
     let (_, size, modified) = signature(&stat);
     let prefix = format!("claude-daily:{}:", account.id);
-    let first_ts: Option<f64> = conn.query_row(
-        "SELECT min(ts) FROM events WHERE account=?1 AND key NOT LIKE 'claude-daily:%'",
-        [&account.id],
-        |r| r.get(0),
-    )?;
+    let sql =
+        "SELECT min(ts), count(*) FROM events WHERE account=?1 AND key NOT LIKE 'claude-daily:%'";
+    let (first_ts, own): (Option<f64>, u64) =
+        conn.query_row(sql, [&account.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let first = first_ts
         .and_then(date_time)
         .map(|t| t.to_zoned_datetime(TimeZone::UTC).date());
-    let own: u64 = conn.query_row(
-        "SELECT count(*) FROM events WHERE account=?1 AND key NOT LIKE 'claude-daily:%'",
-        [&account.id],
-        |r| r.get(0),
-    )?;
     let mirror: Option<String> = conn.query_row("SELECT owner FROM copies WHERE account=?1 GROUP BY owner HAVING count(*) > ?2 ORDER BY count(*) DESC LIMIT 1", params![account.id, own], |r| r.get(0)).optional()?;
     let boundary = first.map_or("None".into(), |d| d.to_string());
     let source = mirror.as_deref().unwrap_or("None");
@@ -439,6 +433,35 @@ fn backfill(conn: &Connection, account: &Account, report: &mut Scan) -> Result<(
     Ok(())
 }
 
+fn scan_log_batch(
+    archive: &mut Archive,
+    batch: &[(&Account, PathBuf)],
+    report: &mut Scan,
+) -> Result<()> {
+    let mut tx = archive.write()?;
+    for (account, path) in batch {
+        let savepoint = tx.savepoint()?;
+        let mut file = Scan::default();
+        match read_log(&savepoint, path, account, &mut file) {
+            Ok(()) => {
+                savepoint.commit()?;
+                report.files_seen += file.files_seen;
+                report.files_read += file.files_read;
+                report.bytes_read += file.bytes_read;
+                report.events_changed += file.events_changed;
+                report.quota_updates += file.quota_updates;
+                report.errors += file.errors;
+            }
+            Err(error) if error.downcast_ref::<io::Error>().is_some() => {
+                savepoint.finish()?;
+                report.problems.push(format!("{}: {error}", path.display()));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(tx.commit()?)
+}
+
 pub fn scan(archive: &mut Archive, accounts: &[Account], paths: &Paths, now: f64) -> Result<Scan> {
     let mut report = Scan::default();
     let mut jobs = Vec::new();
@@ -473,28 +496,7 @@ pub fn scan(archive: &mut Archive, accounts: &[Account], paths: &Paths, now: f64
         tx.commit()?;
     }
     for batch in jobs.chunks(64) {
-        let mut tx = archive.write()?;
-        for (account, path) in batch {
-            let savepoint = tx.savepoint()?;
-            let mut file = Scan::default();
-            match read_log(&savepoint, path, account, &mut file) {
-                Ok(()) => {
-                    savepoint.commit()?;
-                    report.files_seen += file.files_seen;
-                    report.files_read += file.files_read;
-                    report.bytes_read += file.bytes_read;
-                    report.events_changed += file.events_changed;
-                    report.quota_updates += file.quota_updates;
-                    report.errors += file.errors;
-                }
-                Err(error) if error.downcast_ref::<io::Error>().is_some() => {
-                    savepoint.finish()?;
-                    report.problems.push(format!("{}: {error}", path.display()));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        tx.commit()?;
+        scan_log_batch(archive, batch, &mut report)?;
     }
     let tx = archive.write()?;
     let claude_homes = accounts.iter().filter(|a| a.tool == Tool::Claude).count();
@@ -510,4 +512,105 @@ pub fn scan(archive: &mut Archive, accounts: &[Account], paths: &Paths, now: f64
     }
     tx.commit()?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn transcript(day: u8, id: &str, input: u64) -> String {
+        format!(
+            "{}\n",
+            json!({
+                "type": "assistant", "timestamp": format!("2026-11-{day:02}T11:00:00Z"),
+                "requestId": format!("req_{id}"),
+                "message": {"id": id, "model": "claude-sonnet-4-6", "usage": {"input_tokens": input}}
+            })
+        )
+    }
+
+    #[test]
+    fn cache_calibration_uses_complete_days_and_drops_outliers() {
+        let rows = [(21, 100), (22, 50), (23, 50), (24, 10), (25, 100)];
+        let mut requests = rows
+            .iter()
+            .map(|&(day, input)| {
+                records::claude(
+                    "fixture",
+                    transcript(day, &day.to_string(), input).as_bytes(),
+                )
+                .unwrap()
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut invalid = requests[0].clone();
+        invalid.ts = f64::INFINITY;
+        requests.push(invalid);
+        let days = rows.map(|(day, _)| {
+            json!({
+                "date": format!("2026-11-{day}"),
+                "tokensByModel": {"claude-sonnet-4-6": 100}
+            })
+        });
+        let cache = json!({"lastComputedDate": "2026-11-25", "dailyModelTokens": days});
+        let first = Some("2026-11-21".parse().unwrap());
+        assert_eq!(cache_scale(&cache, &requests, first), (0.5, 2));
+        assert_eq!(cache_scale(&cache, &requests[0..1], first), (1.0, 0));
+    }
+
+    #[test]
+    fn batch_continues_after_a_disappearing_log_and_rolls_back_a_failed_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account {
+            id: "fixture".into(),
+            tool: Tool::Claude,
+            home: dir.path().into(),
+            label: String::new(),
+            identity: None,
+            plan: None,
+            origin: String::new(),
+            running: 0,
+        };
+        let gone = dir.path().join("gone.jsonl");
+        let good = dir.path().join("good.jsonl");
+        let rejected = dir.path().join("rejected.jsonl");
+        fs::write(&gone, transcript(23, "gone", 10)).unwrap();
+        fs::write(&good, transcript(23, "good", 20)).unwrap();
+        fs::write(&rejected, transcript(23, "rejected", 30)).unwrap();
+        let mut archive = Archive::open(None).unwrap();
+        let jobs = [(&account, gone.clone()), (&account, good)];
+        fs::remove_file(&gone).unwrap();
+        archive
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_event BEFORE INSERT ON events
+             WHEN NEW.key = 'claude:rejected:req_rejected'
+             BEGIN SELECT RAISE(ABORT, 'rejected fixture event'); END;",
+            )
+            .unwrap();
+        let mut failing = jobs.to_vec();
+        failing.push((&account, rejected));
+        let error = scan_log_batch(&mut archive, &failing, &mut Scan::default()).unwrap_err();
+        assert!(error.to_string().contains("rejected fixture event"));
+        assert!(archive.events().unwrap().is_empty());
+        let mut report = Scan::default();
+        scan_log_batch(&mut archive, &jobs, &mut report).unwrap();
+        assert_eq!(
+            (report.files_seen, report.files_read, report.events_changed),
+            (1, 1, 1)
+        );
+        assert_eq!(report.problems.len(), 1);
+        assert!(report.problems[0].contains(&*gone.to_string_lossy()));
+        assert_eq!(archive.events().unwrap()[0].usage.total(), 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_signature_has_a_signed_timestamp() {
+        let file = tempfile::tempfile().unwrap();
+        let modified = UNIX_EPOCH - std::time::Duration::from_secs(3);
+        file.set_modified(modified).unwrap();
+        assert_eq!(signature(&file.metadata().unwrap()).2, -3_000_000_000);
+    }
 }

@@ -77,6 +77,7 @@ fn metrics_buckets_exports_and_stale_quota() {
     assert!(snap.totals.all.value(Metric::Cost) > 0.0);
     assert_eq!(iso(None, &jiff::tz::TimeZone::UTC), None);
     assert_eq!(mask("API key"), "API key");
+    assert_eq!(mask("Véronique@localhost"), "V…@localhost");
     assert_eq!(compact(1e12), "1.0T");
     assert_eq!(compact(1e9), "1.0G");
     assert!(compact(1e6).ends_with('M'));
@@ -196,21 +197,32 @@ fn shared_session_prefixes_never_merge_requests_from_distinct_sessions() {
     use tokenrustage::snapshot::Dataset;
     let now = 1_798_900_000.0;
     let fixture = demo::dataset(now).events.remove(0);
-    let events = [
-        "12345678-first",
-        "12345678-second",
-        "unshared-session",
-        "",
-        "-",
-    ]
-    .into_iter()
-    .map(|id| Event {
-        ts: now,
-        session: id.into(),
-        project: "fixture".into(),
-        ..fixture.clone()
-    })
-    .collect();
+    let mut events = vec![
+        Event {
+            ts: f64::NEG_INFINITY,
+            ..fixture.clone()
+        },
+        Event {
+            ts: now - 7.0 * 86_400.0,
+            ..fixture.clone()
+        },
+    ];
+    events.extend(
+        [
+            "12345678-first",
+            "12345678-second",
+            "unshared-session",
+            "",
+            "-",
+        ]
+        .into_iter()
+        .map(|id| Event {
+            ts: now,
+            session: id.into(),
+            project: "fixture".into(),
+            ..fixture.clone()
+        }),
+    );
     let data = Dataset {
         accounts: vec![],
         events,
@@ -225,7 +237,7 @@ fn shared_session_prefixes_never_merge_requests_from_distinct_sessions() {
         &view,
         now,
         &TimeZone::UTC,
-        None,
+        Some(4),
         &Pricing::default(),
         &Alerts::default(),
     );
@@ -241,4 +253,69 @@ fn shared_session_prefixes_never_merge_requests_from_distinct_sessions() {
     }
     assert!(rpt.breakdown.iter().all(|row| row.extra.contains('→')));
     assert_eq!(rpt.breakdown.len(), 5);
+    assert_eq!(rpt.totals.all.calls, 6);
+    assert_eq!(rpt.buckets[rpt.selected].total.calls, 5);
+    let mut csv = Vec::new();
+    rpt.write_csv(&view, &mut csv, true).unwrap();
+    assert!(
+        String::from_utf8(csv)
+            .unwrap()
+            .contains(",session,fixture · 12345678-first,")
+    );
+}
+
+#[test]
+fn burn_alert_reports_historical_comparison_only_when_available() {
+    use jiff::tz::TimeZone;
+    use tokenrustage::snapshot::Dataset;
+
+    let now = 1_798_900_000.0;
+    let fixture = demo::dataset(now).events.remove(0);
+    let recent = Event {
+        ts: now - 30.0,
+        usage: Usage {
+            input: 1_000,
+            ..Usage::default()
+        },
+        ..fixture.clone()
+    };
+    let prior = Event {
+        ts: now - 600.0,
+        usage: Usage {
+            input: 20,
+            ..Usage::default()
+        },
+        ..fixture
+    };
+    let mut data = Dataset {
+        accounts: vec![],
+        events: vec![recent],
+        quotas: vec![],
+    };
+    let report = |data: &Dataset| {
+        data.snapshot(
+            &View::default(),
+            now,
+            &TimeZone::UTC,
+            None,
+            &Pricing::default(),
+            &Alerts {
+                burn_floor: 100.0,
+                burn_factor: 5.0,
+                ..Alerts::default()
+            },
+        )
+    };
+    let first = report(&data);
+    assert_eq!(first.alerts.len(), 1);
+    let (key, message) = &first.alerts[0];
+    assert!(key.starts_with("burn:"));
+    assert_eq!(message, "total-token burn 200 tok/min (5m avg, incl cache)");
+
+    data.events.insert(0, prior);
+    let later = report(&data);
+    assert_eq!(
+        later.alerts,
+        [(key.clone(), format!("{message}, 10x the typical 20"))]
+    );
 }

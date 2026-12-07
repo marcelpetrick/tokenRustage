@@ -16,6 +16,7 @@ import sys
 import tempfile
 import termios
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -42,13 +43,12 @@ def expect(terminal, label, timeout=5.0):
     for chunk in read_terminal(terminal, time.monotonic() + timeout):
         seen.extend(chunk)
         if marker in seen:
-            return
+            return seen
     raise AssertionError(f"Missing {label!r} in terminal output: {seen[-1000:]!r}")
 
 
-def exercise(binary, home):
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 150, 0, 0))
+@contextmanager
+def dashboard(binary, home):
     command = [
         binary,
         "--demo",
@@ -65,18 +65,46 @@ def exercise(binary, home):
         "XDG_DATA_HOME": str(home / "data"),
         "XDG_STATE_HOME": str(home / "state"),
     }
-    # Crossterm prefers /dev/tty for dimensions. A new session prevents it
-    # from reading the caller's terminal instead of the test PTY on stdout.
-    child = subprocess.Popen(
-        command,
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        env=env,
-        start_new_session=True,
-    )
+    master, slave = pty.openpty()
     try:
-        os.close(slave)
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 150, 0, 0))
+            # Crossterm prefers /dev/tty for dimensions. A new session prevents it
+            # from reading the caller's terminal instead of the test PTY on stdout.
+            child = subprocess.Popen(
+                command,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env=env,
+                start_new_session=True,
+            )
+        finally:
+            os.close(slave)
+        try:
+            yield master, child
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+    finally:
+        os.close(master)
+
+
+def expect_exit(master, child):
+    deadline = time.monotonic() + 5.0
+    # Finish reading the last frame so the child can exit even if output is buffered.
+    final_output = b"".join(read_terminal(master, deadline))
+    if child.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+        raise AssertionError(
+            f"Dashboard failed to quit cleanly: {final_output[-1000:]!r}"
+        )
+    if b"\x1b[?1049l" not in final_output:
+        raise AssertionError("Dashboard exited without leaving the alternate screen")
+
+
+def exercise(binary, home):
+    with dashboard(binary, home) as (master, child):
         expect(master, "Live feed")
         for keys, label in [
             (b"?", "Keyboard help"),
@@ -122,19 +150,44 @@ def exercise(binary, home):
         child.send_signal(signal.SIGWINCH)
         expect(master, "Live feed")
         os.write(master, b"q")
-        deadline = time.monotonic() + 5.0
-        # Finish reading the restored frame so the child can process q and exit.
-        for _ in read_terminal(master, deadline):
-            pass
-        if child.wait(timeout=max(0, deadline - time.monotonic())) != 0:
-            raise AssertionError("Dashboard failed to quit cleanly")
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait()
-        os.close(master)
+        expect_exit(master, child)
+
+
+def exercise_errors_and_interrupt(binary, home):
+    exports = home / "data/tokenusage2/exports"
+    exports.parent.mkdir(parents=True)
+    exports.write_text("export destination is unavailable")
+    preferences = home / "state/tokenusage2/view.json"
+    preferences.mkdir(parents=True)
+    with dashboard(binary, home) as (master, child):
+        # A second frame without input verifies that timed refresh redraws.
+        expect(master, "refresh every")
+        expect(master, "Live feed")
+        os.write(master, b" ")
+        expect(master, "paused")
+
+        # A focus event should be ignored. Path conflicts make the operation
+        # errors reproducible under any user, including root.
+        os.write(master, b"\x1b[Ig")
+        if "day · tool".encode() not in expect(master, "Preferences:"):
+            raise AssertionError("Group change was lost when saving preferences failed")
+        os.write(master, b"R")
+        if "day · account".encode() not in expect(master, "Preferences:"):
+            raise AssertionError("Group was not reset when removing preferences failed")
+        os.write(master, b"e")
+        expect(master, "Export:")
+        if (
+            not preferences.is_dir()
+            or exports.read_text() != "export destination is unavailable"
+        ):
+            raise AssertionError("The failing operations changed the conflicting paths")
+        child.send_signal(signal.SIGINT)
+        expect_exit(master, child)
 
 
 if __name__ == "__main__":
+    binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as scratch:
-        exercise(str(Path(sys.argv[1]).resolve()), Path(scratch))
+        exercise(binary, Path(scratch))
+    with tempfile.TemporaryDirectory() as scratch:
+        exercise_errors_and_interrupt(binary, Path(scratch))

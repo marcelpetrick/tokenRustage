@@ -11,7 +11,7 @@ ruff format --check scripts
 cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
-cargo llvm-cov --locked --all-targets --fail-under-lines 95
+cargo llvm-cov --locked --all-targets --fail-under-lines 100 --fail-uncovered-lines 0
 cargo build --locked --release
 scripts/smoke.sh target/release/tokenusage2
 package_dir=$(mktemp -d)

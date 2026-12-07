@@ -34,8 +34,7 @@ const VARIABLES: [(Tool, &str); 2] = [
 pub(crate) static REFERENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?").unwrap());
 static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:^|[\s;({])([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;'"()]+))"#)
-        .unwrap()
+    Regex::new(r#"(?:^|[\s;({])([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;'"()]+)"#).unwrap()
 });
 static FISH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*set\s+(?:-[A-Za-z]+\s+)*([A-Za-z_][A-Za-z0-9_]*)\s+(\S+)").unwrap()
@@ -278,11 +277,8 @@ pub(crate) fn assignments(line: &str) -> impl Iterator<Item = (&str, &str)> {
         .captures_iter(line)
         .chain(FISH.captures_iter(line))
         .filter_map(|cap| {
-            let name = cap.get(1)?.as_str();
-            let value = (2..=4)
-                .find_map(|n| cap.get(n))?
-                .as_str()
-                .trim_matches(['"', '\'']);
+            let (_, [name, value]) = cap.extract();
+            let value = value.trim_matches(['"', '\'']);
             (!value.is_empty()).then_some((name, value))
         })
 }
@@ -332,19 +328,17 @@ fn rc_candidates(
 }
 
 fn session_tool(comm: &str, argv: &[&str]) -> Option<Tool> {
+    let node_launches_claude = || {
+        argv.iter()
+            .skip(1)
+            .take(2)
+            .any(|arg| arg.contains("@anthropic-ai/claude-code"))
+    };
     let (tool, skip) = match comm {
         "claude" => (Tool::Claude, 1),
         "codex" => (Tool::Codex, 1),
         "opencode" => (Tool::Opencode, 1),
-        "node" | "bun"
-            if argv
-                .iter()
-                .skip(1)
-                .take(2)
-                .any(|arg| arg.contains("@anthropic-ai/claude-code")) =>
-        {
-            (Tool::Claude, 2)
-        }
+        "node" | "bun" if node_launches_claude() => (Tool::Claude, 2),
         _ => return None,
     };
     const VALUE_FLAGS: &[&str] = &[

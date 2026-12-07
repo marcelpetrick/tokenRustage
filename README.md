@@ -4,7 +4,7 @@
 [![Docker image](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml)
 [![Release packages](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024-000000.svg)](Cargo.toml)
-[![Line coverage gate](https://img.shields.io/badge/coverage%20gate-95%25-brightgreen.svg)](localPipeline.sh)
+[![Line coverage gate](https://img.shields.io/badge/coverage%20gate-100%25-brightgreen.svg)](localPipeline.sh)
 [![License: GPL v3 or later](https://img.shields.io/badge/license-GPLv3%20or%20later-blue.svg)](LICENSE)
 
 Rust rewrite of the [tokenUsage2](https://github.com/marcelpetrick/tokenUsage2) terminal dashboard. The executable retains the original name, `tokenusage2`.
@@ -16,6 +16,9 @@ The reference is [v0.15.0 at 72dce382](https://github.com/marcelpetrick/tokenUsa
 ## Development
 
 Install Rust 1.100.1 or later with `rustfmt`, `clippy` and `llvm-tools-preview`, Python 3.15.2, ShellCheck 0.12.0, Ruff 0.17.6, and `cargo install cargo-llvm-cov --locked --version 0.9.4`. Run `./localPipeline.sh` for script linting, formatting, static checks, coverage-instrumented tests, release build and the binary smoke test. GitHub Actions invokes the same script. `scripts/smoke.sh <binary>` checks the version of an already-built release executable.
+
+The Linux coverage gate requires zero uncovered Rust source lines in the
+LLVM report. Native packaging tests also run on macOS and Windows.
 
 See the [Python and Rust comparison](docs/comparison.md) for dashboard screenshots,
 benchmarks, migration effort and remaining gaps. See the [migration plan](docs/plan.md),

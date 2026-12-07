@@ -24,6 +24,7 @@ use tempfile::NamedTempFile;
 
 use crate::app::{Runtime, now};
 use crate::archive::private_directory;
+use crate::discovery::Alerts;
 use crate::records::date_time;
 use crate::render::{Display, render};
 use crate::snapshot::{Group, Metric, Period, Snapshot, Theme, View};
@@ -309,7 +310,18 @@ pub fn export(snapshot: &Snapshot, view: &View, directory: &Path) -> Result<(Pat
     let mut detail = NamedTempFile::new_in(directory)?;
     snapshot.write_csv(view, &mut timeline, false)?;
     snapshot.write_csv(view, &mut detail, true)?;
-    for attempt in 1_u64.. {
+    publish_exports(timeline, detail, directory, ts)
+}
+
+fn publish_exports(
+    mut timeline: NamedTempFile,
+    detail: NamedTempFile,
+    directory: &Path,
+    ts: impl std::fmt::Display,
+) -> Result<(PathBuf, PathBuf)> {
+    let mut attempt = 0_u64;
+    loop {
+        attempt += 1;
         let suffix = if attempt == 1 {
             String::new()
         } else {
@@ -317,7 +329,7 @@ pub fn export(snapshot: &Snapshot, view: &View, directory: &Path) -> Result<(Pat
         };
         let a = directory.join(format!("timeline-{ts}{suffix}.csv"));
         let b = directory.join(format!("breakdown-{ts}{suffix}.csv"));
-        if a.exists() || b.exists() {
+        if b.exists() {
             continue;
         }
         match timeline.persist_noclobber(&a) {
@@ -334,7 +346,6 @@ pub fn export(snapshot: &Snapshot, view: &View, directory: &Path) -> Result<(Pat
         }
         return Ok((a, b));
     }
-    unreachable!()
 }
 
 struct Screen;
@@ -359,6 +370,43 @@ pub fn width_for_buckets(width: u16) -> usize {
     usize::from(width.min(300).saturating_sub(11)) / 2
 }
 
+fn refresh_notice(result: Result<()>, success: &str) -> String {
+    result.map_or_else(|error| format!("Refresh: {error}"), |()| success.into())
+}
+
+fn emit_alerts(
+    stdout: &mut impl Write,
+    alerts: &[(String, String)],
+    settings: &Alerts,
+    seen: &mut BTreeSet<String>,
+    notifier: &str,
+) -> io::Result<()> {
+    for (key, message) in alerts {
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if settings.bell {
+            write!(stdout, "\x07")?;
+        }
+        if settings.notify {
+            let message = crate::render::clean(message);
+            let mut command = std::process::Command::new(notifier);
+            command.args(["--app-name=tokenUsage2", "tokenUsage2", &message]);
+            std::thread::spawn(move || {
+                let _ = command.status();
+            });
+        }
+    }
+    Ok(())
+}
+
+fn write_frame(stdout: &mut impl Write, frame: &str) -> io::Result<()> {
+    execute!(stdout, MoveTo(0, 0))?;
+    let rows = frame.trim_end_matches('\n').replace('\n', "\r\n");
+    stdout.write_all(rows.as_bytes())?;
+    stdout.flush()
+}
+
 pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Result<()> {
     let signal = Arc::new(AtomicBool::new(false));
     let interrupted = Arc::clone(&signal);
@@ -376,10 +424,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
     while !signal.load(Ordering::Relaxed) {
         let due = instant.elapsed().as_secs_f64() >= controller.view.interval;
         if due && !controller.paused {
-            notice = runtime
-                .refresh(now())
-                .err()
-                .map_or_else(String::new, |err| format!("Refresh: {err}"));
+            notice = refresh_notice(runtime.refresh(now()), "");
             instant = Instant::now();
             redraw = true;
         }
@@ -412,21 +457,13 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
             } else {
                 format!("{notice} · {beat}")
             };
-            for (key, message) in &data.alerts {
-                if seen_alerts.insert(key.clone()) {
-                    if runtime.config.alerts.bell {
-                        write!(stdout, "\x07")?;
-                    }
-                    if runtime.config.alerts.notify {
-                        let message = crate::render::clean(message);
-                        std::thread::spawn(move || {
-                            let _ = std::process::Command::new("notify-send")
-                                .args(["--app-name=tokenUsage2", "tokenUsage2", &message])
-                                .status();
-                        });
-                    }
-                }
-            }
+            emit_alerts(
+                &mut stdout,
+                &data.alerts,
+                &runtime.config.alerts,
+                &mut seen_alerts,
+                "notify-send",
+            )?;
             let overlay = controller.overlay(&runtime);
             let overlay = overlay
                 .as_ref()
@@ -443,13 +480,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
                     providers: runtime.providers.statuses(),
                 },
             );
-            execute!(stdout, MoveTo(0, 0))?;
-            write!(
-                stdout,
-                "{}",
-                frame.trim_end_matches('\n').replace('\n', "\r\n")
-            )?;
-            stdout.flush()?;
+            write_frame(&mut stdout, &frame)?;
             snapshot = Some(data);
             redraw = false;
         }
@@ -470,10 +501,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
                 match action {
                     Action::Quit => break,
                     Action::Refresh => {
-                        notice = runtime
-                            .refresh(now())
-                            .err()
-                            .map_or_else(|| "Rescanned".into(), |err| format!("Refresh: {err}"));
+                        notice = refresh_notice(runtime.refresh(now()), "Rescanned");
                         instant = Instant::now();
                     }
                     Action::Persist => {
@@ -505,4 +533,153 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_to_save_preferences_without_a_filename() {
+        let error = save_preferences(Path::new(""), &View::default()).unwrap_err();
+        assert!(error.downcast_ref::<tempfile::PersistError>().is_some());
+    }
+
+    #[test]
+    fn reports_missing_staged_export_and_leaves_no_partial_pair() {
+        for missing_timeline in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let timeline = NamedTempFile::new_in(directory.path()).unwrap();
+            let detail = NamedTempFile::new_in(directory.path()).unwrap();
+            let missing = if missing_timeline { &timeline } else { &detail };
+            fs::remove_file(missing.path()).unwrap();
+
+            let error = publish_exports(timeline, detail, directory.path(), "sample").unwrap_err();
+            let error = error.downcast_ref::<tempfile::PersistError>().unwrap();
+            assert_eq!(error.error.kind(), io::ErrorKind::NotFound);
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn skips_names_used_by_either_export_without_overwriting() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let existing_timeline = root.join("timeline-sample.csv");
+        let existing_detail = root.join("breakdown-sample-2.csv");
+        fs::write(&existing_timeline, "original timeline").unwrap();
+        fs::write(&existing_detail, "original breakdown").unwrap();
+        let mut timeline = NamedTempFile::new_in(root).unwrap();
+        let mut detail = NamedTempFile::new_in(root).unwrap();
+        write!(timeline, "new timeline").unwrap();
+        write!(detail, "new breakdown").unwrap();
+
+        let (timeline, detail) = publish_exports(timeline, detail, root, "sample").unwrap();
+        assert_eq!(timeline, root.join("timeline-sample-3.csv"));
+        assert_eq!(detail, root.join("breakdown-sample-3.csv"));
+        assert_eq!(fs::read_to_string(timeline).unwrap(), "new timeline");
+        assert_eq!(fs::read_to_string(detail).unwrap(), "new breakdown");
+        assert_eq!(
+            fs::read_to_string(existing_timeline).unwrap(),
+            "original timeline"
+        );
+        assert_eq!(
+            fs::read_to_string(existing_detail).unwrap(),
+            "original breakdown"
+        );
+    }
+
+    #[test]
+    fn reports_refresh_errors_and_distinguishes_automatic_and_manual_success() {
+        assert_eq!(refresh_notice(Ok(()), ""), "");
+        assert_eq!(refresh_notice(Ok(()), "Rescanned"), "Rescanned");
+        let error = anyhow::anyhow!("archive schema is not supported");
+        assert_eq!(
+            refresh_notice(Err(error), "Rescanned"),
+            "Refresh: archive schema is not supported"
+        );
+    }
+
+    #[test]
+    fn disabled_alert_destinations_leave_output_unchanged() {
+        let alerts = [("quota".into(), "Quota high".into())];
+        let mut output = Vec::new();
+        let mut seen = BTreeSet::new();
+        emit_alerts(
+            &mut output,
+            &alerts,
+            &Alerts::default(),
+            &mut seen,
+            "unused-notifier",
+        )
+        .unwrap();
+        assert!(output.is_empty());
+        assert!(seen.contains("quota"));
+    }
+
+    #[test]
+    fn rings_and_notifies_once_per_alert_and_cleans_the_message() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let notifier = directory.path().join("notifier");
+        fs::write(
+            &notifier,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.tmp\"\nmv \"$0.tmp\" \"$0.args\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&notifier, fs::Permissions::from_mode(0o700)).unwrap();
+        let alerts = [("quota".into(), "Quota\x07 high".into())];
+        let settings = Alerts {
+            bell: true,
+            notify: true,
+            ..Alerts::default()
+        };
+        let mut output = Vec::new();
+        let mut seen = BTreeSet::new();
+        for _ in 0..2 {
+            emit_alerts(
+                &mut output,
+                &alerts,
+                &settings,
+                &mut seen,
+                notifier.to_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(output, b"\x07");
+        }
+        let args = notifier.with_extension("args");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !args.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fs::read_to_string(args).unwrap(),
+            "--app-name=tokenUsage2\ntokenUsage2\nQuota high\n"
+        );
+    }
+
+    #[test]
+    fn writes_terminal_line_endings_and_propagates_disconnected_output() {
+        let frame = "first\nsecond\n";
+        let mut output = Vec::new();
+        write_frame(&mut output, frame).unwrap();
+        assert_eq!(output, b"\x1b[1;1Hfirst\r\nsecond");
+
+        struct Disconnected;
+        impl Write for Disconnected {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if data == b"first\r\nsecond" {
+                    return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                }
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let error = write_frame(&mut Disconnected, frame).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
 }

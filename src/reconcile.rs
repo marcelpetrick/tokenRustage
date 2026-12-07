@@ -42,10 +42,10 @@ fn native_totals(account: &Account, paths: &Paths, env: &Env) -> BTreeMap<String
     else {
         return BTreeMap::new();
     };
-    let Ok(rows) = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else {
-        return BTreeMap::new();
-    };
-    rows.filter_map(Result::ok).collect()
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 fn db_version(path: &Path) -> Option<i32> {
@@ -154,4 +154,13 @@ pub fn summary(
         }
         Tool::Opencode => None,
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn ignores_non_utf8_database_names() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let path = Path::new(OsStr::from_bytes(b"state_\xff.sqlite"));
+    assert_eq!(db_version(path), None);
 }

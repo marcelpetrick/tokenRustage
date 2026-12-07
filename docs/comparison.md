@@ -2,23 +2,24 @@
 
 ## Shared-data dashboard review
 
-These captures compare Python **v0.15.0** and Rust **v0.4.14** on the same
+These captures compare Python **v0.15.0** and Rust **v0.4.16** on the same
 six-day fixture with Claude, Codex and OpenCode requests. Both show 243 tokens
 today and the same three model totals. The wide view shows account names and
 dates in the Rust live feed, a selected timeline value, a breakdown total and
 sub-cent costs. Rust keeps both quota windows visible and aligned at 80 columns.
 Python uses some of that space for idle time and the per-minute rate.
 
-| Terminal | Python v0.15.0 | Rust v0.4.14 |
+| Terminal | Python v0.15.0 | Rust v0.4.16 |
 | --- | --- | --- |
 | 160×46 | [![Python dashboard at 160 columns](../media/comparison/python-160.png)](../media/comparison/python-160.png) | [![Rust dashboard at 160 columns](../media/comparison/rust-160.png)](../media/comparison/rust-160.png) |
 | 80×28 | [![Python dashboard at 80 columns](../media/comparison/python-80.png)](../media/comparison/python-80.png) | [![Rust dashboard at 80 columns](../media/comparison/rust-80.png)](../media/comparison/rust-80.png) |
 
 On this fixture, the Rust dashboard preserves the main workflow and the
-reported totals. Heading styles, colors and which optional columns
-fit into each view still differ. The Rust layout uses a separate status line
-and displays complete columns where space permits. The captures exercise
-rendering at fixed sizes. The Rust PTY tests cover interactive navigation.
+reported totals. The Rust layout uses a separate status line and shows full
+model names in the breakdown at both sizes. The palettes differ, and at
+160 columns the Rust timeline marks its midpoint at 122 while the Python
+timeline marks it at 130. The captures exercise rendering at fixed sizes.
+The Rust PTY tests cover interactive navigation.
 On this fixture, the exported seven-day cost differs by one floating-point
 rounding step, with the same displayed estimate.
 
@@ -129,6 +130,6 @@ this comparison.
 | Visual and interaction parity | The matched screenshots highlight remaining layout and palette differences. The Rust PTY replay covers navigation, overlays, resize, reset and CSV export. A frame-by-frame interactive comparison across both tools remains unverified. |
 | Broader data and performance evidence | The compatibility replay covers synthetic inputs from all three tools and archive exchange. The performance benchmark measures one Claude workload. Interactive latency and performance on large mixed-tool archives remain unmeasured. |
 | Target hardware | Native runners cover Linux AMD64 and ARM64, macOS ARM64 and Windows Server 2022 x64. Intel macOS, desktop Windows 10 and 11, and physical embedded Linux hardware remain unverified. Linux `/proc` session discovery is unavailable on macOS and Windows. |
-| Test strength | Rust passed the 95% line gate with 95.74% locally and 95.64% in GitHub CI. Seven targeted mutations were caught after strengthening the fixtures. A repository-wide mutation score is unavailable. |
+| Test strength | Rust v0.4.16 covers all 4,534 LLVM-measured lines on Linux. Focused mutation testing caught six changes, including an inverted schema migration guard. A seventh change retried a failed CSV export until the test timed out. A repository-wide mutation score is unavailable. |
 
 Platform limits and release evidence are recorded in [validation.md](validation.md).

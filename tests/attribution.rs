@@ -5,8 +5,19 @@ use std::fs;
 
 use tokenrustage::backend::{endpoint_label, launchers};
 use tokenrustage::demo;
+use tokenrustage::discovery::Config;
 use tokenrustage::pricing::Pricing;
 use tokenrustage::projects::Projects;
+
+#[test]
+fn malformed_prices_identify_the_configured_pattern() {
+    let mut config = Config::default();
+    config
+        .prices
+        .insert("sample*".into(), toml::Value::Boolean(false));
+    let error = Pricing::from_config(&config).err().unwrap();
+    assert_eq!(error.to_string(), "prices.sample*");
+}
 
 #[test]
 fn shell_launchers_report_only_host_and_model_metadata() {
@@ -26,6 +37,7 @@ ANTHROPIC_BASE_URL="$UNKNOWN" claude --model missing
     assert!(hints[0].models.contains("other"));
     assert_eq!(hints[2].label, "gateway.example");
     assert_eq!(endpoint_label("http:///"), None);
+    assert_eq!(endpoint_label(":443"), None);
     assert_eq!(
         endpoint_label("example.invalid:8000"),
         Some("example.invalid:8000".into())
@@ -50,6 +62,32 @@ ANTHROPIC_BASE_URL="$UNKNOWN" claude --model missing
     assert_eq!(pricing.backend(&event), "gateway.example");
     event.route = "anthropic".into();
     assert_eq!(pricing.backend(&event), "anthropic");
+}
+
+#[test]
+fn recovers_an_existing_scratch_project_without_git_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("working-dir");
+    fs::create_dir(&source).unwrap();
+    let encoded = format!(
+        "-{}",
+        source
+            .to_string_lossy()
+            .trim_start_matches('/')
+            .replace(['/', '\\'], "-")
+    );
+    let scratch = temp
+        .path()
+        .join("claude-20")
+        .join(encoded)
+        .join("session/scratchpad");
+    let raw = scratch.to_str().unwrap();
+    let projects = Projects::new(
+        [source.to_str().unwrap(), raw],
+        &temp.path().join("different-scratch-root"),
+    );
+    // On Windows a drive prefix is part of the scratch key, as it is in the source path.
+    assert_eq!(projects.label(raw), "working-dir");
 }
 
 #[test]

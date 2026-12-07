@@ -192,6 +192,10 @@ pub fn fetch(endpoint: Endpoint, timeout: Duration) -> Status {
 
 type Fetcher = fn(Endpoint, Duration) -> Status;
 
+#[cfg(test)]
+#[path = "../tests/support/provider.rs"]
+mod tests;
+
 pub struct Monitor {
     statuses: Vec<Status>,
     pending: Option<Receiver<Vec<Status>>>,

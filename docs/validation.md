@@ -55,8 +55,8 @@ The release workflow builds from the lockfile, extracts each platform package
 into a new directory and replays a schema-7 archive with the installed
 executable. It produces SHA-256 checksums, verification reports and SPDX SBOMs.
 The Docker workflow generates SBOMs for both platform images, including Debian
-packages and crates declared in the copied Cargo lockfile. SQLite 3.54.1 is
-bundled by `libsqlite3-sys` 0.40.0. The crate inventory can include locked
+packages and crates declared in the copied Cargo lockfile. SQLite 3.55.0 is
+bundled by `libsqlite3-sys` 0.41.0. The crate inventory can include locked
 dependencies that are inactive on a given target.
 
 The RustSec review flagged maintenance advisories for Chrono and chrono-tz.
@@ -71,6 +71,7 @@ TLS dependencies are included in the packaged dependency inventory.
   needs its reference virtual environment and package build.
 - `python3 scripts/package.py target/release/tokenusage2 dist` prepares a native
   archive, checksum and installed-package replay report in a new output
-  directory. Use Python 3.14 and place the executable in a clean destination.
+  directory. CI uses Python 3.15.2 for this replay. The pinned upstream suite
+  uses its own Python 3.14 environment.
 - `syft scan docker:tokenrustage:local --config .syft.yaml -o spdx-json`
   generates a local SPDX image inventory from the tested image.

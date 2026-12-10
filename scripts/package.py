@@ -91,6 +91,7 @@ def package(binary, output):
         raise RuntimeError("The binary version differs from the package manifest")
     for name in ("Cargo.lock", "LICENSE", "README.md", "CHANGELOG.md"):
         shutil.copy2(ROOT / name, directory / name)
+    shutil.copytree(ROOT / "docs", directory / "docs")
     # Preserve the platform-native mode on extraction.
     archive_type = "zip" if system == "windows" else "gztar"
     artifact = Path(

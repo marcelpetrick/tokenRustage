@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.19
+
+Consolidate documentation and screenshots under docs and include them in
+native archives. Document where to download the platform packages.
+
 ## 0.4.18
 
 Update Jiff, rusqlite, Serde, WalkDir and Ruff, and refresh the Rust lockfile.

@@ -3,7 +3,7 @@
 [![Local Pipeline](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml/badge.svg?branch=main)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml)
 [![Docker image](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml)
 [![Release packages](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml)
-[![Rust](https://img.shields.io/badge/Rust-2024-000000.svg)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/Rust-2024-000000.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
 [![Line coverage gate](https://img.shields.io/badge/coverage%20gate-100%25-brightgreen.svg)](localPipeline.sh)
 [![License: GPL v3 or later](https://img.shields.io/badge/license-GPLv3%20or%20later-blue.svg)](LICENSE)
 
@@ -11,7 +11,7 @@ Rust rewrite of the [tokenUsage2](https://github.com/marcelpetrick/tokenUsage2) 
 
 The reference is [v0.15.0 at 72dce382](https://github.com/marcelpetrick/tokenUsage2/tree/72dce38282b5a95c11226749b7041fe01aeb8911). Use Python 3.14 and `./localPipeline.sh --noRun` in that checkout to validate and build it. Launch `.venv/bin/tokenusage2 --demo` for synthetic data.
 
-![Dashboard in the midnight theme with redacted synthetic data](media/dashboard.png)
+![Dashboard in the midnight theme with redacted synthetic data](docs/media/dashboard.png)
 
 ## Development
 
@@ -22,7 +22,14 @@ LLVM report. Native packaging tests also run on macOS and Windows.
 
 See the [Python and Rust comparison](docs/comparison.md) for dashboard screenshots,
 benchmarks, migration effort and remaining gaps. See the [migration plan](docs/plan.md),
-[platform checks](docs/validation.md), and [changelog](CHANGELOG.md) for release details.
+[oxidization guide](docs/oxidization.md), [platform checks](docs/validation.md), and [changelog](CHANGELOG.md) for release details.
+
+## Install
+
+Download a native archive for Linux AMD64 or ARM64, macOS ARM64, or Windows x64 from
+[GitHub Releases](https://github.com/marcelpetrick/tokenRustage/releases). Each release
+includes SHA-256 checksums, SPDX software bills of materials, and platform-specific
+verification logs. The archives include the executable and documentation.
 
 ## Local usage
 
@@ -56,7 +63,7 @@ to `$XDG_DATA_HOME/tokenusage2/exports`. `Shift+R` removes the saved view at
   with the pinned Python release. On Linux, run it without live agent processes
   or prefix the command with `unshare --user --map-root-user --mount --pid --fork --mount-proc`
   so discovery sees only processes in the test namespace.
-- `python3 scripts/screenshot.py target/release/tokenusage2 media/dashboard.png`
+- `python3 scripts/screenshot.py target/release/tokenusage2 docs/media/dashboard.png`
   captures the actual `--demo --once` view with synthetic, redacted identities.
   It requires Chromium or Chrome and uses DejaVu Sans Mono when available.
 - `scripts/visual_compare.py` captures both releases on the same synthetic

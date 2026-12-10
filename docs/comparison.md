@@ -11,8 +11,8 @@ Python uses some of that space for idle time and the per-minute rate.
 
 | Terminal | Python v0.15.0 | Rust v0.4.16 |
 | --- | --- | --- |
-| 160×46 | [![Python dashboard at 160 columns](../media/comparison/python-160.png)](../media/comparison/python-160.png) | [![Rust dashboard at 160 columns](../media/comparison/rust-160.png)](../media/comparison/rust-160.png) |
-| 80×28 | [![Python dashboard at 80 columns](../media/comparison/python-80.png)](../media/comparison/python-80.png) | [![Rust dashboard at 80 columns](../media/comparison/rust-80.png)](../media/comparison/rust-80.png) |
+| 160×46 | [![Python dashboard at 160 columns](media/comparison/python-160.png)](media/comparison/python-160.png) | [![Rust dashboard at 160 columns](media/comparison/rust-160.png)](media/comparison/rust-160.png) |
+| 80×28 | [![Python dashboard at 80 columns](media/comparison/python-80.png)](media/comparison/python-80.png) | [![Rust dashboard at 80 columns](media/comparison/rust-80.png)](media/comparison/rust-80.png) |
 
 On this fixture, the Rust dashboard preserves the main workflow and the
 reported totals. The Rust layout uses a separate status line and shows full
@@ -51,7 +51,7 @@ labels here. The shared-fixture replay checks the reported numbers separately.
 
 | Python v0.15.0 | Rust v0.4.11 |
 | --- | --- |
-| [![Python dashboard showing accounts, stacked usage, model breakdown and live feed](../media/upstream-v0.15.0.png)](../media/upstream-v0.15.0.png) | [![Rust dashboard showing the same four panels with plan and project columns](../media/dashboard.png)](../media/dashboard.png) |
+| [![Python dashboard showing accounts, stacked usage, model breakdown and live feed](media/upstream-v0.15.0.png)](media/upstream-v0.15.0.png) | [![Rust dashboard showing the same four panels with plan and project columns](media/dashboard.png)](media/dashboard.png) |
 
 Both views place account quotas above a stacked timeline and show the breakdown
 beside the live feed. The Python view shows account names in the feed and bars
@@ -126,7 +126,7 @@ this comparison.
 
 | Gap | Current evidence |
 | --- | --- |
-| Original vision sign-off | `visions.md` was absent from both checkouts. The workflow inventory uses `oxidization.md` and the pinned Python release. |
+| Original vision sign-off | `visions.md` was absent from both checkouts. The workflow inventory uses the [oxidization guide](oxidization.md) and the pinned Python release. |
 | Visual and interaction parity | The matched screenshots highlight remaining layout and palette differences. The Rust PTY replay covers navigation, overlays, resize, reset and CSV export. A frame-by-frame interactive comparison across both tools remains unverified. |
 | Broader data and performance evidence | The compatibility replay covers synthetic inputs from all three tools and archive exchange. The performance benchmark measures one Claude workload. Interactive latency and performance on large mixed-tool archives remain unmeasured. |
 | Target hardware | Native runners cover Linux AMD64 and ARM64, macOS ARM64 and Windows Server 2022 x64. Intel macOS, desktop Windows 10 and 11, and physical embedded Linux hardware remain unverified. Linux `/proc` session discovery is unavailable on macOS and Windows. |

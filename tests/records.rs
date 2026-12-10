@@ -57,6 +57,7 @@ fn codex_context_quota_updates_and_compaction() {
         br#"{"type":"turn_context","payload":{"model":"gpt-5.4","cwd":"/new"}}"#,
         br#"{"type":"turn_context","payload":false}"#,
         br#"{"type":"unrelated"}"#,
+        br#"{"type":"event_msg","payload":{"type":"other","tag":"token_count"}}"#,
         br#"{"type":"event_msg","payload":{"type":"token_count"}}"#,
     ] {
         assert!(
@@ -92,6 +93,14 @@ fn codex_context_quota_updates_and_compaction() {
             assert!(item.is_none());
         }
     }
+    let empty = json!({"type":"event_msg","timestamp":"2026-11-24T11:00:00Z","payload":{
+        "type":"token_count","info":{"total_token_usage":{"total_tokens":120}}
+    }});
+    assert!(
+        records::codex("c", &mut ctx, &value_to_bytes(&empty), &mut quotas)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(quotas[0].window, "5h");
     assert_eq!(quotas[0].used_percent, 80.0);
     assert_eq!(quotas[1].window, "week");
@@ -134,6 +143,9 @@ fn opencode_reasoning_quota_and_numeric_bounds() {
     data["tokens"] = json!({});
     assert!(parse(&data).is_none());
     data["role"] = json!("user");
+    assert!(parse(&data).is_none());
+    data["role"] = json!("assistant");
+    data["time"]["created"] = json!(1e30);
     assert!(parse(&data).is_none());
     data["time"]["created"] = Value::Null;
     assert!(parse(&data).is_none());

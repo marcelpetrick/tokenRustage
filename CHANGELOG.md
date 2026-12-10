@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.20
+
+Enforce 99% branch coverage on Linux alongside the 100% line gate. Add
+regression tests for archive recovery, provider polling, configuration and
+terminal input. Keep factory-reset notices visible and ignore empty launcher
+model names. Run the full quality gate before publishing tagged releases.
+
 ## 0.4.19
 
 Consolidate documentation and screenshots under docs and include them in

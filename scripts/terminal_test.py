@@ -48,7 +48,7 @@ def expect(terminal, label, timeout=5.0):
 
 
 @contextmanager
-def dashboard(binary, home):
+def dashboard(binary, home, *, once=False, terminal_input=True):
     command = [
         binary,
         "--demo",
@@ -56,9 +56,12 @@ def dashboard(binary, home):
         str(home),
         "--theme",
         "plain",
+        "--no-redact",
         "--interval",
         "0.5",
     ]
+    if once:
+        command = [binary, "--demo", "--once", "--theme", "midnight"]
     env = {
         **os.environ,
         "TERM": "xterm-256color",
@@ -73,7 +76,7 @@ def dashboard(binary, home):
             # from reading the caller's terminal instead of the test PTY on stdout.
             child = subprocess.Popen(
                 command,
-                stdin=slave,
+                stdin=slave if terminal_input else subprocess.DEVNULL,
                 stdout=slave,
                 stderr=slave,
                 env=env,
@@ -104,6 +107,9 @@ def expect_exit(master, child):
 
 
 def exercise(binary, home):
+    state = home / "state/tokenusage2/view.json"
+    state.parent.mkdir(parents=True)
+    state.write_text('{"account":"archived-profile"}', encoding="utf-8")
     with dashboard(binary, home) as (master, child):
         expect(master, "Live feed")
         for keys, label in [
@@ -133,7 +139,6 @@ def exercise(binary, home):
         ]:
             os.write(master, keys)
             expect(master, label)
-        state = home / "state/tokenusage2/view.json"
         if state.exists():
             raise AssertionError("Factory reset left a saved preference file")
         exports = home / "data/tokenusage2/exports"
@@ -171,6 +176,9 @@ def exercise_errors_and_interrupt(binary, home):
         os.write(master, b"\x1b[Ig")
         if "day · tool".encode() not in expect(master, "Preferences:"):
             raise AssertionError("Group change was lost when saving preferences failed")
+        # Reset also resumes refresh. Let a full default interval pass while paused
+        # and verify that the reset message is visible before the next refresh.
+        time.sleep(2.1)
         os.write(master, b"R")
         if "day · account".encode() not in expect(master, "Preferences:"):
             raise AssertionError("Group was not reset when removing preferences failed")
@@ -185,9 +193,23 @@ def exercise_errors_and_interrupt(binary, home):
         expect_exit(master, child)
 
 
+def exercise_stream_modes(binary, home):
+    with dashboard(binary, home, once=True) as (master, child):
+        output = expect(master, "Timeline")
+        output.extend(b"".join(read_terminal(master, time.monotonic() + 5.0)))
+        if child.wait(timeout=5.0) != 0 or b"\x1b[38;" not in output:
+            raise AssertionError("A one-shot dashboard on a terminal should use color")
+    with dashboard(binary, home, terminal_input=False) as (master, child):
+        expect(master, "the live dashboard needs a terminal")
+        if child.wait(timeout=5.0) != 2:
+            raise AssertionError("Expected an error with non-terminal input")
+
+
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as scratch:
         exercise(binary, Path(scratch))
     with tempfile.TemporaryDirectory() as scratch:
         exercise_errors_and_interrupt(binary, Path(scratch))
+    with tempfile.TemporaryDirectory() as scratch:
+        exercise_stream_modes(binary, Path(scratch))

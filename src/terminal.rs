@@ -514,6 +514,7 @@ pub fn run(mut runtime: Runtime, view: View, factory: View, tz: TimeZone) -> Res
                             || "Factory view restored".into(),
                             |err| format!("Preferences: {err}"),
                         );
+                        instant = Instant::now();
                     }
                     Action::Export => {
                         notice = match export(previous, &controller.view, &exports) {

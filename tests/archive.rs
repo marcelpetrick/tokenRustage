@@ -97,6 +97,19 @@ fn scans_agents_reuses_offsets_rolls_back_bad_sources_and_retains_history() {
         ),
     );
     write(home, ".codex/sessions/ignore.jsonl", "");
+    write(home, ".claude/malformed-rate-limit.json", "{");
+    write(
+        home,
+        ".claude/explicit-rate-limit.json",
+        r#"{"updated_at":41,"source":"claude","five_hour":{"used_percentage":70}}"#,
+    );
+    write(
+        home,
+        ".claude/projects/example/README.txt",
+        "not a transcript",
+    );
+
+    fs::create_dir_all(home.join(".local/state/missing")).unwrap();
     write(home, ".local/share/opencode/opencode.db", "");
     let open = Connection::open(home.join(".local/share/opencode/opencode.db")).unwrap();
     open.execute_batch("CREATE TABLE message(id TEXT,time_updated,data);")
@@ -272,7 +285,7 @@ fn migrates_version_one_and_protects_future_or_invalid_archives() {
             .to_string()
             .contains("unknown archive tool")
     );
-    for version in ["9", "invalid"] {
+    for version in ["9", "0", "invalid"] {
         raw.execute(
             "UPDATE meta SET value=?1 WHERE key='schema'",
             params![version],
@@ -443,6 +456,10 @@ fn rejects_agent_databases_and_merges_legacy_account_spellings() {
             params![old, database.to_str().unwrap()],
         )
         .unwrap();
+    other.execute(
+        "INSERT INTO accounts VALUES ('opencode:retired','opencode','retired',?1,NULL,NULL,100)",
+        [home.join("removed.db").to_str().unwrap()],
+    ).unwrap();
     other.execute("INSERT INTO events VALUES (?1,1795520000,'opencode',?2,'model','local','project','session',45,0,0,0,0,0,0)",params![format!("opencode:{old}:message"),old]).unwrap();
     other.execute("INSERT INTO events VALUES (?1,1795520000,'opencode',?2,'model','local','project','session',20,0,0,0,0,0,0)",params![format!("opencode:{new}:message"),new]).unwrap();
     assert!(scan(&mut archive, &found.accounts, &paths, 1_798_900_000.0).is_ok());
@@ -451,5 +468,126 @@ fn rejects_agent_databases_and_merges_legacy_account_spellings() {
     assert_eq!(events[0].key, format!("opencode:{new}:message"));
     assert_eq!(events[0].account, *new);
     assert_eq!(events[0].usage.total(), 45);
-    assert_eq!(archive.accounts().unwrap().len(), 1);
+    let accounts = archive.accounts().unwrap();
+    assert_eq!(accounts.len(), 2);
+    assert!(
+        accounts
+            .iter()
+            .any(|account| account.id == "opencode:retired")
+    );
+}
+
+#[test]
+fn codex_checkpoint_survives_touches_and_recovers_after_corruption_or_truncation() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let home = tempdir().unwrap();
+    let paths = Paths::new(home.path().into(), &Env::new());
+    let path = paths.home.join(".codex/sessions/rollout-local.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line = |total, input| {
+        format!(
+            "{}\n",
+            json!({"type":"event_msg","timestamp":"2026-11-24T11:00:00Z","payload":{
+                "type":"token_count","info":{
+                    "last_token_usage":{"input_tokens":input},
+                    "total_token_usage":{"total_tokens":total}
+                }
+            }})
+        )
+    };
+    let first = line(12, 12);
+    fs::write(&path, &first).unwrap();
+    let found = discover(
+        &paths,
+        &Env::new(),
+        &Config::default(),
+        &paths.home.join("proc"),
+    );
+    let file = paths.home.join("archive.sqlite");
+    let mut archive = Archive::open(Some(&file)).unwrap();
+    let raw = Connection::open(&file).unwrap();
+    let read = |archive: &mut Archive| {
+        scan(archive, &found.accounts, &paths, 1_798_900_000.0)
+            .unwrap()
+            .bytes_read
+    };
+
+    assert_eq!(read(&mut archive), first.len() as u64);
+    OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1_750_000_000))
+        .unwrap();
+    assert_eq!(read(&mut archive), 0);
+    raw.execute("UPDATE files SET ctx='{'", []).unwrap();
+    let second = line(23, 11);
+    fs::write(&path, format!("{first}{second}")).unwrap();
+    assert_eq!(read(&mut archive), (first.len() + second.len()) as u64);
+    let third = line(3, 3);
+    fs::write(&path, &third).unwrap();
+    assert_eq!(read(&mut archive), third.len() as u64);
+    let keys: std::collections::BTreeSet<_> = archive
+        .events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.key)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "codex:rollout-local:12".into(),
+            "codex:rollout-local:23".into(),
+            "codex:rollout-local:3".into()
+        ]
+        .into()
+    );
+    #[cfg(unix)]
+    {
+        let replacement = path.with_extension("tmp");
+        let fourth = line(5, 5);
+        fs::write(&replacement, &fourth).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert_eq!(read(&mut archive), fourth.len() as u64);
+        assert!(
+            archive
+                .events()
+                .unwrap()
+                .iter()
+                .any(|event| event.key == "codex:rollout-local:5")
+        );
+    }
+}
+
+#[test]
+fn one_custom_claude_home_reads_quotas_and_preserves_a_newer_cache_import() {
+    let home = tempdir().unwrap();
+    let paths = Paths::new(home.path().into(), &Env::new());
+    fs::create_dir_all(paths.home.join(".claude-custom/projects")).unwrap();
+    write(&paths.home, ".claude-custom/stats-cache.json", "{}");
+    write(
+        &paths.home,
+        ".local/state/bar/quota/claude.json",
+        r#"{"updated_at":43,"five_hour":{"used_percentage":91}}"#,
+    );
+    let found = discover(
+        &paths,
+        &Env::new(),
+        &Config::default(),
+        &paths.home.join("proc"),
+    );
+    let file = paths.home.join("archive.sqlite");
+    let mut archive = Archive::open(Some(&file)).unwrap();
+    let raw = Connection::open(&file).unwrap();
+    let key = format!("statscache:{}", found.accounts[0].id);
+    raw.execute("INSERT INTO meta VALUES (?1,'v5:fixture')", [&key])
+        .unwrap();
+    let report = scan(&mut archive, &found.accounts, &paths, 1_798_900_000.0).unwrap();
+    assert_eq!(report.events_changed, 0);
+    assert_eq!(archive.quotas().unwrap()[0].used_percent, 91.0);
+    let saved: String = raw
+        .query_row("SELECT value FROM meta WHERE key=?1", [&key], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, "v5:fixture");
 }

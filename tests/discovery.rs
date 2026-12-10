@@ -231,3 +231,73 @@ fn rejects_broken_config_and_expands_variables() {
         assert!(load_config(Some(&path), &paths).is_err());
     }
 }
+
+#[test]
+fn configuration_rejects_bad_thresholds_and_unreadable_files() {
+    let scratch = tempdir().unwrap();
+    let home = scratch.path();
+    let paths = Paths::new(home.into(), &Env::new());
+    let name = paths.config.join("tokenusage2/config.toml");
+    fs::create_dir_all(&name).unwrap();
+    assert!(
+        load_config(None, &paths)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("config.toml")
+    );
+    fs::remove_dir(&name).unwrap();
+    for (body, error) in [
+        ("[alerts]\nquota_percent = 101", "thresholds"),
+        ("[alerts]\nburn_factor = nan", "thresholds"),
+        ("[provider_status]\nrefresh_seconds = 29", "timing"),
+    ] {
+        fs::write(&name, body).unwrap();
+        assert!(
+            load_config(None, &paths)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(error)
+        );
+    }
+}
+
+#[test]
+fn bare_home_and_auth_only_codex_profiles_are_discovered() {
+    let scratch = tempdir().unwrap();
+    let home = scratch.path();
+    file(home, "auth.json", r#"{"OPENAI_API_KEY":"fixture-key"}"#);
+    let env = Env::from([("CODEX_HOME".into(), "~".into())]);
+    let paths = Paths::new(home.into(), &env);
+    assert_eq!(expand("~", home, &env), home);
+    file(home, ".codex-not-a-directory", "");
+    file(home, "proc/91/comm", "bun\n");
+    file(
+        home,
+        "proc/91/cmdline",
+        b"bun\0/example/@anthropic-ai/claude-code/cli.js\0chat\0",
+    );
+    file(
+        home,
+        "proc/91/environ",
+        b"CLAUDE_CONFIG_DIR=~/missing-bun-home\0",
+    );
+    file(home, "proc/92/comm", "bun\n");
+    file(home, "proc/92/cmdline", b"bun\0unrelated.js\0");
+    let found = discover(&paths, &env, &Default::default(), &home.join("proc"));
+    let codex = found
+        .accounts
+        .iter()
+        .find(|account| account.tool == Tool::Codex)
+        .unwrap();
+    assert_eq!(codex.home, home.canonicalize().unwrap());
+    assert_eq!(codex.identity.as_deref(), Some("API key"));
+    assert!(
+        found
+            .notes
+            .iter()
+            .any(|note| note.contains("missing-bun-home"))
+    );
+    assert!(!found.notes.iter().any(|note| note.contains("process 92")));
+}

@@ -1,7 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Marcel Petrick
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Local pipeline
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -27,6 +31,16 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/shellcheck-v0.12.0" >> "$GITHUB_PATH"
       - name: Run the local pipeline in a terminal
         run: script --quiet --return --command 'stty rows 44 cols 150 && ./localPipeline.sh' /dev/null
+      - name: Install the pinned coverage compiler
+        run: rustup toolchain install "$(scripts/branch-coverage.sh --toolchain)" --profile minimal --component llvm-tools-preview
+      - name: Enforce branch coverage
+        run: script --quiet --return --command 'stty rows 44 cols 150 && scripts/branch-coverage.sh' /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('target/branch-coverage.json') != ''
+        with:
+          name: rust-coverage
+          path: target/branch-coverage.json
+          if-no-files-found: error
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: marcelpetrick/tokenUsage2

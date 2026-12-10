@@ -49,6 +49,21 @@ checks cover the CLI and legacy archive on the recorded runner versions.
 The release workflow records a verification text file beside each package.
 No emulated or physical embedded-device run is claimed.
 
+## Rust coverage
+
+The Linux pipeline exercises all Cargo targets using LLVM source-based coverage.
+It keeps the stable Rust line gate at 100% and uses the pinned nightly compiler
+to measure source branches. The branch gate requires at least 99% of the
+instrumented branches, calculated from covered and total counts in the
+`rust-coverage` workflow artifact. The README badges are checked against those
+counts on every run. Platform-specific branches compiled only on macOS or
+Windows are exercised by native test jobs and are outside the Linux report.
+
+The branch-coverage baseline at `0699737` was 770 of 816 branch outcomes
+(94.36%). The maintenance suite covers 813 of 816 (99.63%), with 100% line
+coverage. Added cases exercise the archive checkpoints, future cache formats,
+invalid configuration, provider timeouts and terminal behavior.
+
 ## Package evidence
 
 The release workflow builds from the lockfile, extracts each platform package

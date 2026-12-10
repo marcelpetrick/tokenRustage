@@ -20,6 +20,50 @@ fn malformed_prices_identify_the_configured_pattern() {
 }
 
 #[test]
+fn pricing_rejects_nonfinite_rates() {
+    for rate in ["inf", "-inf", "nan"] {
+        let config: Config =
+            toml::from_str(&format!("[prices.example]\ninput = {rate}\noutput = 1.0")).unwrap();
+        let error = Pricing::from_config(&config).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "prices.example must contain finite nonnegative rates"
+        );
+    }
+}
+
+#[test]
+fn unmatched_or_empty_backend_override_keeps_the_discovered_route() {
+    let config: Config =
+        toml::from_str("[backends]\n\"claude-*\" = \"custom\"\n\"gpt-*\" = \"\"").unwrap();
+    let pricing = Pricing::from_config(&config).unwrap();
+    let mut event = demo::dataset(1_798_900_000.0).events.remove(0);
+    event.model = "gpt-example".into();
+    event.route = "openai".into();
+    assert_eq!(pricing.backend(&event), "openai");
+    event.model = "claude-example".into();
+    assert_eq!(pricing.backend(&event), "custom");
+}
+
+#[test]
+fn shell_launchers_drop_empty_and_unresolved_model_names() {
+    let hints = launchers(
+        r#"ANTHROPIC_BASE_URL=https://backup.example ANTHROPIC_MODEL="$MISSING" claude --model="" --model=known"#,
+        ".bashrc",
+    );
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].label, "backup.example");
+    assert_eq!(
+        hints[0]
+            .models
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["known"]
+    );
+}
+
+#[test]
 fn shell_launchers_report_only_host_and_model_metadata() {
     let source = r#"
 # ANTHROPIC_BASE_URL=https://ignored.example

@@ -992,6 +992,29 @@ mod tests {
     }
 
     #[test]
+    fn account_panel_with_only_a_header_keeps_the_bottom_border() {
+        let now = 1_774_785_600.0;
+        let view = View {
+            theme: Theme::Plain,
+            ..View::default()
+        };
+        let snapshot = demo::dataset(now).snapshot(
+            &view,
+            now,
+            &TimeZone::UTC,
+            Some(14),
+            &Pricing::default(),
+            &Alerts::default(),
+        );
+        let mut canvas = Canvas::new(80, 3, view.theme);
+        accounts(&mut canvas, Rect::new(0, 0, 80, 3), &snapshot, &view);
+        let frame = canvas.finish();
+        assert!(frame.contains("Accounts · 4 found"));
+        assert!(frame.lines().last().unwrap().starts_with("╰─"));
+        assert!(!frame.contains("more ·"));
+    }
+
+    #[test]
     fn timeline_orders_equal_usage_by_series_label() {
         let now = 1_774_785_600.0;
         let view = View {

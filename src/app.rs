@@ -11,7 +11,9 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::archive::{Archive, meta};
 use crate::demo;
-use crate::discovery::{Config, Discovery, Env, Paths, discover, display_path, load_config};
+use crate::discovery::{
+    Account, Config, Discovery, Env, Paths, discover, display_path, load_config,
+};
 use crate::ingest::{Scan, scan};
 use crate::pricing::Pricing;
 use crate::provider::{Monitor, fetch};
@@ -136,10 +138,8 @@ impl Runtime {
         } else {
             Some(Archive::open(archive_path.as_deref())?)
         };
-        let provider_enabled =
-            !args.no_provider_status && (args.provider_status || config.provider_status.enabled);
         let providers = Monitor::new(
-            provider_enabled && !args.csv,
+            provider_status_enabled(args, &config),
             Duration::from_secs_f64(config.provider_status.refresh_seconds),
             Duration::from_secs_f64(config.provider_status.timeout_seconds),
             fetch,
@@ -294,6 +294,12 @@ impl Runtime {
     }
 }
 
+fn provider_status_enabled(args: &Args, config: &Config) -> bool {
+    let enabled =
+        !args.no_provider_status && (args.provider_status || config.provider_status.enabled);
+    enabled && !args.csv
+}
+
 pub fn now() -> f64 {
     crate::records::unix_seconds(Timestamp::now())
 }
@@ -343,6 +349,19 @@ fn apply_flags(view: &mut View, args: &Args, factory: &View) {
     view.account = args.account.clone().or_else(|| view.account.take());
 }
 
+fn account_names(accounts: &[Account]) -> String {
+    let names = accounts
+        .iter()
+        .map(|account| account.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.is_empty() {
+        "none".into()
+    } else {
+        names
+    }
+}
+
 pub fn run(args: Args, env: Env) -> Result<()> {
     let tz = timezone(args.tz.as_deref(), &env)?;
     if args.interval.is_some_and(|n| !n.is_finite() || n <= 0.0) {
@@ -368,16 +387,9 @@ pub fn run(args: Args, env: Env) -> Result<()> {
             .iter()
             .find(|a| &a.id == wanted || &a.label == wanted);
         if found.is_none() && args.account.is_some() {
-            let known = runtime
-                .data
-                .accounts
-                .iter()
-                .map(|a| a.label.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
             bail!(
                 "unknown account {wanted:?} (known: {})",
-                if known.is_empty() { "none" } else { &known }
+                account_names(&runtime.data.accounts),
             );
         }
         view.account = found.map(|a| a.id.clone());

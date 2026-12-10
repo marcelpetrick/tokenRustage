@@ -87,3 +87,39 @@ fn respects_tz_environment_and_falls_back_when_the_file_is_missing() {
         timezone(None, &Env::new()).unwrap(),
     );
 }
+
+#[test]
+fn provider_polling_is_opt_in_and_skipped_for_csv() {
+    let mut config = Config::default();
+    for (flags, configured, expected) in [
+        (vec!["--doctor"], false, false),
+        (vec!["--doctor"], true, true),
+        (vec!["--doctor", "--no-provider-status"], true, false),
+        (vec!["--doctor", "--provider-status"], false, true),
+        (vec!["--csv", "--provider-status"], false, false),
+    ] {
+        config.provider_status.enabled = configured;
+        let args = Args::parse_from([vec!["tokenusage2"], flags].concat());
+        assert_eq!(provider_status_enabled(&args, &config), expected);
+    }
+}
+
+#[test]
+fn no_redact_overrides_the_saved_view() {
+    let mut view = View {
+        redact: true,
+        ..View::default()
+    };
+    let args = Args::parse_from(["tokenusage2", "--no-redact"]);
+    apply_flags(&mut view, &args, &View::default());
+    assert!(!view.redact);
+}
+
+#[test]
+fn unknown_account_diagnostics_handle_empty_discovery() {
+    assert_eq!(account_names(&[]), "none");
+    let known = demo::dataset(1_798_900_000.0).accounts;
+    let names = account_names(&known);
+    assert!(names.contains("claude"));
+    assert!(names.contains(", codex"));
+}

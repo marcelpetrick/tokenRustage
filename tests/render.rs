@@ -159,6 +159,97 @@ fn timeline_distinguishes_retained_and_unpriced_usage() {
 }
 
 #[test]
+fn cost_timeline_marks_unpriced_requests_and_totals_with_partial_prices() {
+    let now = 1_774_785_600.0;
+    let mut data = demo::dataset(now);
+    data.quotas.clear();
+    let fixture = data.events.remove(0);
+    let unpriced = Event {
+        ts: now - 86_400.0,
+        model: "unrecognized-test-model".into(),
+        usage: Usage {
+            input: 1_000,
+            ..Usage::default()
+        },
+        ..fixture
+    };
+    let view = View {
+        metric: Metric::Cost,
+        theme: Theme::Plain,
+        ..View::default()
+    };
+    let config: Config = toml::from_str("[prices.metered]\ninput=1\noutput=0").unwrap();
+    let pricing = Pricing::from_config(&config).unwrap();
+    let frame = |data: &Dataset| {
+        let snapshot = data.snapshot(
+            &view,
+            now,
+            &TimeZone::UTC,
+            Some(width_for_buckets(160)),
+            &pricing,
+            &Alerts::default(),
+        );
+        render(&snapshot, &view, demo_display(160, 46))
+    };
+    data.events = vec![unpriced.clone()];
+    let unknown_only = frame(&data);
+    let timeline = unknown_only
+        .lines()
+        .skip_while(|line| !line.contains("Timeline ·"))
+        .take_while(|line| !line.starts_with('╰'));
+    assert!(
+        timeline
+            .into_iter()
+            .any(|line| line.contains('░') && !line.contains("unpriced usage"))
+    );
+    assert!(unknown_only.contains("no usage in this bucket"));
+
+    data.events.push(Event {
+        ts: now,
+        ..unpriced.clone()
+    });
+    data.events.push(Event {
+        ts: now,
+        model: "metered".into(),
+        usage: Usage {
+            input: 1_000_000,
+            ..Usage::default()
+        },
+        ..unpriced
+    });
+    let mixed = frame(&data);
+    assert!(mixed.lines().next().unwrap().contains("Today ≥$1.00"));
+    assert!(mixed.contains("░ unpriced usage"));
+}
+
+#[test]
+fn heatmap_compacts_hour_labels_and_short_terminals_show_resize_prompt() {
+    let now = 1_774_785_600.0;
+    let view = View {
+        heatmap: true,
+        theme: Theme::Plain,
+        ..View::default()
+    };
+    let snapshot = demo::dataset(now).snapshot(
+        &view,
+        now,
+        &TimeZone::UTC,
+        Some(width_for_buckets(120)),
+        &Pricing::default(),
+        &Alerts::default(),
+    );
+    let compact = render(&snapshot, &view, demo_display(120, 46));
+    assert!(compact.contains("Heatmap · last 4 weeks"));
+    assert!(compact.contains("00    06    12    18"));
+    assert!(compact.lines().any(|line| line.contains("Mon")));
+
+    let short = render(&snapshot, &view, demo_display(120, 11));
+    assert!(short.starts_with("tokenUsage2 · enlarge the terminal"));
+    assert!(!short.contains("Accounts"));
+    assert_eq!(short.lines().count(), 11);
+}
+
+#[test]
 fn short_dashboard_reserves_room_for_hidden_accounts_and_the_timeline() {
     let now = 1_774_785_600.0;
     let data = demo::dataset(now);

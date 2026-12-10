@@ -40,6 +40,14 @@ fn terminal_navigation_and_factory_reset() {
     assert!(!controller.paused);
     assert_eq!(
         controller.handle(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE),
+            &account,
+            7
+        ),
+        Action::None
+    );
+    assert_eq!(
+        controller.handle(
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
             &account,
             7

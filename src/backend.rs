@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 static MODEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"--model[= ]\s*(?:"([^"]+)"|'([^']+)'|([^\s;]+))"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"--model[= ]\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))"#).unwrap());
 static FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^\s*(?:function\s+([A-Za-z_][\w.:-]*)\s*(?:\(\))?|([A-Za-z_][\w.:-]*)\s*\(\))\s*\{?",

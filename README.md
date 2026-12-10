@@ -4,7 +4,8 @@
 [![Docker image](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/docker.yml)
 [![Release packages](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml/badge.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/release.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024-000000.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
-[![Line coverage gate](https://img.shields.io/badge/coverage%20gate-100%25-brightgreen.svg)](localPipeline.sh)
+[![Line coverage](https://img.shields.io/badge/line%20coverage-100.00%25-brightgreen.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml)
+[![Branch coverage](https://img.shields.io/badge/branch%20coverage-99.63%25-brightgreen.svg)](https://github.com/marcelpetrick/tokenRustage/actions/workflows/local-pipeline.yml)
 [![License: GPL v3 or later](https://img.shields.io/badge/license-GPLv3%20or%20later-blue.svg)](LICENSE)
 
 Rust rewrite of the [tokenUsage2](https://github.com/marcelpetrick/tokenUsage2) terminal dashboard. The executable retains the original name, `tokenusage2`.
@@ -17,8 +18,17 @@ The reference is [v0.15.0 at 72dce382](https://github.com/marcelpetrick/tokenUsa
 
 Install Rust 1.100.1 or later with `rustfmt`, `clippy` and `llvm-tools-preview`, Python 3.15.2, ShellCheck 0.12.0, Ruff 0.17.7, and `cargo install cargo-llvm-cov --locked --version 0.9.4`. Run `./localPipeline.sh` for script linting, formatting, static checks, coverage-instrumented tests, release build and the binary smoke test. GitHub Actions invokes the same script. `scripts/smoke.sh <binary>` checks the version of an already-built release executable.
 
-The Linux coverage gate requires zero uncovered Rust source lines in the
-LLVM report. Native packaging tests also run on macOS and Windows.
+Linux CI requires 100% Rust line coverage and at least 99% branch coverage.
+The workflow publishes the LLVM report as the `rust-coverage` artifact and checks
+the badge values against that report. To run the branch check locally, install the
+pinned nightly compiler and run the coverage script:
+
+```sh
+rustup toolchain install "$(scripts/branch-coverage.sh --toolchain)" --profile minimal --component llvm-tools-preview
+scripts/branch-coverage.sh
+```
+
+The stable compiler still builds and tests the native Linux, macOS and Windows packages.
 
 See the [Python and Rust comparison](docs/comparison.md) for dashboard screenshots,
 benchmarks, migration effort and remaining gaps. See the [migration plan](docs/plan.md),

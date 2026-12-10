@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.21
+
+Compare canonical paths in the Codex discovery test so Windows short and
+long path spellings are treated as the same directory.
+
 ## 0.4.20
 
 Enforce 99% branch coverage on Linux alongside the 100% line gate. Add

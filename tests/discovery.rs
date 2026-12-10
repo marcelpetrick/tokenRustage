@@ -291,7 +291,10 @@ fn bare_home_and_auth_only_codex_profiles_are_discovered() {
         .iter()
         .find(|account| account.tool == Tool::Codex)
         .unwrap();
-    assert_eq!(codex.home, home.canonicalize().unwrap());
+    assert_eq!(
+        codex.home.canonicalize().unwrap(),
+        home.canonicalize().unwrap()
+    );
     assert_eq!(codex.identity.as_deref(), Some("API key"));
     assert!(
         found

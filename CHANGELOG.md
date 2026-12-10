@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.18
+
+Update Jiff, rusqlite, Serde, WalkDir and Ruff, and refresh the Rust lockfile.
+
 ## 0.4.17
 
 Test the `NO_COLOR` behavior with an explicit environment so the coverage result
